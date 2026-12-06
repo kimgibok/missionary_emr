@@ -231,6 +231,49 @@ class PrescriptionDrug(models.Model):
     def __str__(self):
         return f"{self.prescription} - {self.drug} x{self.quantity}"
 
+class SurgeryRecord(models.Model):
+    """
+    수술팀 기록 - 수술 또는 드레싱 한 건. 한 배정에 여러 건 가능(두 부위 수술 등).
+    칸은 예전 종이 양식(OP list) 그대로: 진단명 · 수술명 · 집도의 · 비고. 연번은 저장하지 않고 날짜순으로 계산한다.
+    드레싱은 original에 원래 수술을 연결하고, 진단명·수술명은 원래 수술의 것을 보여준다(비고만 적음).
+    """
+    class Kind(models.TextChoices):
+        SURGERY = "surgery", "수술"
+        DRESSING = "dressing", "드레싱"
+
+    visit_department = models.ForeignKey(VisitDepartment, on_delete=models.CASCADE, related_name="surgery_records")
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.SURGERY)
+    diagnosis = models.CharField(max_length=200, blank=True)    # 진단명
+    procedure = models.CharField(max_length=200, blank=True)    # 수술명
+    surgeon = models.ForeignKey(    # 집도의 - 기본은 배정받은 의사
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="surgeries",
+    )
+    note = models.CharField(max_length=300, blank=True)         # 비고
+    original = models.ForeignKey(   # 드레싱일 때 원래 수술 (원래 수술을 지우면 비워짐)
+        "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="dressings",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.visit_department.visit} - {self.get_kind_display()} {self.procedure}"
+
+
+class SurgeryRecordHistory(models.Model):
+    """
+    완료 후 수술 기록을 고친 이력 (사유 필수). 완료 전(작성 중) 수정은 남기지 않는다.
+    changes = [{'field': 'procedure', 'label': '수술명', 'before': '...', 'after': '...'}, ...] - 화면에 보여줄 글자로 저장
+    FK가 CASCADE라 기록을 지우면 이력도 사라지므로, 이력이 있는 기록은 삭제를 막는다.
+    """
+    record = models.ForeignKey(SurgeryRecord, on_delete=models.CASCADE, related_name="history")
+    changes = models.JSONField()
+    reason = models.CharField(max_length=200)
+    edited_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    edited_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.record} 수정 ({self.reason})"
+
+
 class StockAdjustment(models.Model):
     """
     재고 직접 보정 이력 - 실제로 세어 본 수량이 시스템 숫자와 다를 때(파손·분실·계산 착오) 관리자가 고친 기록.

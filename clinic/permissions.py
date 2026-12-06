@@ -34,16 +34,27 @@ def role_permission(*role_names):
     return _RolePermission
 
 
+# 환자를 배정받아 진료·처방하는 팀. 수술팀도 배정·처방·진료 완료 흐름은 진료팀과 같다(수술 기록만 더 있음).
+# 그래서 아래 'Clinical'이 들어간 권한은 진료팀과 수술팀을 둘 다 통과시킨다.
+DOCTOR_ROLES = ('진료팀', '수술팀')
+
 IsInfoTeam = role_permission('안내팀')
 IsReceptionTeam = role_permission('접수팀')
-IsClinicalTeam = role_permission('진료팀')
+IsClinicalTeam = role_permission(*DOCTOR_ROLES)
+IsSurgeryTeam = role_permission('수술팀')
 IsPharmacyTeam = role_permission('약국팀')
 
 # 여러 팀이 같이 쓰는 API용 조합
 IsInfoOrReceptionTeam = role_permission('안내팀', '접수팀')
-IsReceptionOrClinicalTeam = role_permission('접수팀', '진료팀')
-IsInfoOrReceptionOrClinicalTeam = role_permission('안내팀', '접수팀', '진료팀')
-IsClinicalOrPharmacyTeam = role_permission('진료팀', '약국팀')
+IsReceptionOrClinicalTeam = role_permission('접수팀', *DOCTOR_ROLES)
+IsInfoOrReceptionOrClinicalTeam = role_permission('안내팀', '접수팀', *DOCTOR_ROLES)
+IsClinicalOrPharmacyTeam = role_permission('약국팀', *DOCTOR_ROLES)
+IsInfoOrReceptionOrSurgeryTeam = role_permission('안내팀', '접수팀', '수술팀')   # 드레싱 예정 목록
+
+
+def is_surgeon(user, mission):
+    """그 미션의 수술팀 멤버인지 (수술팀은 수술 기록이 있어야 진료 완료)"""
+    return MissionMembership.objects.filter(user=user, mission=mission, role__name='수술팀').exists()
 
 
 # ----- 객체 단위 확인 (본인 배정·본인 처방 등) -----
@@ -57,7 +68,7 @@ def is_superuser_or_reception(user):
 def can_add_assignment(user, visit):
     """
     이 방문에 의사를 배정(추가)할 수 있는지.
-    superuser·접수팀은 어느 방문이든 가능, 진료팀은 그 방문에 '본인의 미완료 배정'이 있을 때만(전과).
+    superuser·접수팀은 어느 방문이든 가능, 진료팀·수술팀은 그 방문에 '본인의 미완료 배정'이 있을 때만(전과).
     """
     if is_superuser_or_reception(user):
         return True
@@ -95,6 +106,14 @@ class IsAssignedDoctor(BasePermission):
 
     def has_object_permission(self, request, view, obj):
         return owns_visit_department(request.user, obj)
+
+
+class IsSurgeryRecordOwner(BasePermission):
+    """수술·드레싱 기록은 그 배정의 의사 본인만 고치고 지운다. superuser는 항상 통과. IsSurgeryTeam과 같이 쓴다."""
+    message = '본인이 작성한 수술 기록만 수정·삭제할 수 있습니다.'
+
+    def has_object_permission(self, request, view, obj):
+        return owns_visit_department(request.user, obj.visit_department)
 
 
 class IsPrescriptionOwner(BasePermission):

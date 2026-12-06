@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 
 from .models import (
     Patient, Visit, VisitDepartment, MissionMembership, Department, DrugCategory1, DrugCategory2,
-    Drug, Prescription, PrescriptionDrug, MissionStock,
+    Drug, Prescription, PrescriptionDrug, MissionStock, SurgeryRecord, SurgeryRecordHistory,
 )
 from .permissions import (
     get_active_memberships,
@@ -20,6 +20,7 @@ from .permissions import (
     IsInfoOrReceptionTeam, IsReceptionOrClinicalTeam, IsInfoOrReceptionOrClinicalTeam, IsClinicalOrPharmacyTeam,
     IsAssignedDoctor, IsPrescriptionOwner, CanCancelAssignment,
     can_add_assignment, owns_visit_department, is_assigned_to_visit,
+    DOCTOR_ROLES, IsSurgeryTeam, IsInfoOrReceptionOrSurgeryTeam, IsSurgeryRecordOwner,
 )
 from .serializers import (
     PatientSerializer,
@@ -29,7 +30,7 @@ from .serializers import (
     DepartmentSerializer, DrugCategory1ReadSerializer, DrugCategory2ReadSerializer, DrugSearchSerializer,
     PrescriptionCreateSerializer, PrescriptionListSerializer, PrescriptionUpdateSerializer,
     PrescriptionDrugCreateSerializer, PrescriptionDrugClinicalUpdateSerializer, PrescriptionDrugUpdateSerializer,
-    MissionStockSerializer, PharmacyVisitSerializer,
+    MissionStockSerializer, PharmacyVisitSerializer, SurgeryRecordSerializer, SurgeryRecordHistorySerializer, user_label,
 )
 
 
@@ -144,7 +145,10 @@ class VisitVitalsUpdateView(generics.RetrieveUpdateAPIView):
 # =====================================================
 
 class DoctorWaitCountsView(APIView):
-    """이번 미션의 진료팀 의사 전원 + 각자의 오늘 대기 인원 (대기 0명 포함) - 안내·접수팀 번호표, 진료팀 전과 모달"""
+    """
+    이번 미션의 진료팀·수술팀 의사 전원 + 각자의 오늘 대기 인원 (대기 0명 포함) - 안내·접수팀 번호표, 진료팀 전과 모달.
+    진료팀 먼저, 수술팀은 뒤에 (is_surgeon으로 화면에 '수술' 표시)
+    """
     permission_classes = [IsInfoOrReceptionOrClinicalTeam]
 
     def get(self, request):
@@ -152,9 +156,11 @@ class DoctorWaitCountsView(APIView):
         if mission is None:
             return Response([])
 
-        doctors = MissionMembership.objects.filter(
-            mission=mission, role__name='진료팀'
-        ).select_related('user', 'user__primary_department')
+        doctors = sorted(
+            MissionMembership.objects.filter(mission=mission, role__name__in=DOCTOR_ROLES)
+            .select_related('user', 'user__primary_department', 'role'),
+            key=lambda m: (m.role.name == '수술팀', m.id),
+        )
 
         counts = dict(
             VisitDepartment.objects.filter(
@@ -170,6 +176,7 @@ class DoctorWaitCountsView(APIView):
                 'doctor_id': m.user_id,
                 'doctor_name': m.user.name or m.user.username,
                 'department_code': m.user.primary_department.name if m.user.primary_department else None,
+                'is_surgeon': m.role.name == '수술팀',
                 'waiting_count': counts.get(m.user_id, 0),
             }
             for m in doctors
@@ -237,6 +244,8 @@ class VisitDepartmentDetailView(generics.RetrieveUpdateDestroyAPIView):
             raise ValidationError({'detail': '이미 진료가 완료된 배정은 취소할 수 없습니다.'})
         if instance.prescriptions.exists():
             raise ValidationError({'detail': '이미 처방이 작성된 배정은 취소할 수 없습니다.'})
+        if instance.surgery_records.exists():
+            raise ValidationError({'detail': '이미 수술 기록이 작성된 배정은 취소할 수 없습니다.'})
         instance.delete()
 
 
@@ -446,6 +455,188 @@ class PrescriptionDrugClinicalUpdateView(generics.UpdateAPIView, generics.Destro
     def perform_destroy(self, instance):
         check_prescription_editable(instance.prescription)
         instance.delete()
+
+
+# =====================================================
+# 수술팀 - 수술·드레싱 기록, 드레싱 예정 목록
+# =====================================================
+
+def check_surgery_record_editable(visit_department):
+    """완료된 배정에는 수술 기록을 새로 쓰거나 지울 수 없다 ([완료 취소] 후). 고치기는 완료 후에도 사유를 받고 된다."""
+    if visit_department.is_done:
+        raise ValidationError({'detail': '완료된 환자입니다. 기록을 추가·삭제하려면 [완료 취소] 후 하세요. (내용 수정은 사유를 적고 할 수 있어요)'})
+
+
+# 완료 후 수정 이력에 남기는 칸과 화면 이름
+SURGERY_HISTORY_FIELDS = [
+    ('kind', '구분'), ('diagnosis', '진단명'), ('procedure', '수술명'),
+    ('surgeon', '집도의'), ('note', '비고'), ('original', '원래 수술'),
+]
+
+
+def surgery_field_text(record, field):
+    """이력에 남길 글자 - 사람·수술은 id 대신 이름·날짜로 (나중에 지워져도 읽을 수 있게)"""
+    if field == 'kind':
+        return record.get_kind_display()
+    if field == 'surgeon':
+        return user_label(record.surgeon)
+    if field == 'original':
+        o = record.original
+        return f"{o.visit_department.visit.visit_date} {o.procedure}" if o else ''
+    return getattr(record, field)
+
+
+def surgery_record_changes(before, after):
+    """같은 기록의 수정 전·후 객체를 비교해 바뀐 칸만 [{field, label, before, after}]"""
+    changes = []
+    for field, label in SURGERY_HISTORY_FIELDS:
+        old, new = surgery_field_text(before, field), surgery_field_text(after, field)
+        if old != new:
+            changes.append({'field': field, 'label': label, 'before': old, 'after': new})
+    return changes
+
+
+def surgery_records_qs():
+    return SurgeryRecord.objects.select_related(
+        'visit_department__visit', 'surgeon', 'original__visit_department__visit', 'original__surgeon',
+    )
+
+
+class SurgeryRecordListCreateView(generics.ListCreateAPIView):
+    """
+    GET ?visit_department=<id>: 내 배정의 수술·드레싱 기록 (본인 배정만)
+    GET ?patient=<id>: 그 환자의 이번 미션 '수술' 기록 전부 (드레싱에 원래 수술을 연결할 때, 날짜 최신순)
+    POST: 기록 작성 (본인 배정, 완료 전만)
+    """
+    serializer_class = SurgeryRecordSerializer
+    permission_classes = [IsSurgeryTeam]
+
+    def get_queryset(self):
+        user = self.request.user
+        patient_id = self.request.query_params.get('patient')
+        if patient_id:
+            mission = get_current_mission(user)
+            return surgery_records_qs().filter(
+                kind=SurgeryRecord.Kind.SURGERY,
+                visit_department__visit__mission=mission,
+                visit_department__visit__patient_id=patient_id,
+            ).order_by('-visit_department__visit__visit_date', '-id')
+
+        visit_department_id = self.request.query_params.get('visit_department')
+        if not visit_department_id:
+            return SurgeryRecord.objects.none()
+        visit_department = get_object_or_404(VisitDepartment, pk=visit_department_id)
+        if not owns_visit_department(user, visit_department):
+            raise PermissionDenied('본인 배정의 수술 기록만 볼 수 있습니다.')
+        return surgery_records_qs().filter(visit_department=visit_department).order_by('id')
+
+    def perform_create(self, serializer):
+        visit_department = serializer.validated_data['visit_department']
+        if not owns_visit_department(self.request.user, visit_department):
+            raise PermissionDenied('본인에게 배정된 환자에게만 수술 기록을 작성할 수 있습니다.')
+        check_surgery_record_editable(visit_department)
+        serializer.save()
+
+
+class SurgeryRecordDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
+    """
+    수술팀 - 수술·드레싱 기록 수정 / 삭제 (본인 배정)
+    수정: 완료 전 = 자유롭게(이력 없음) / 완료 후 = 사유(reason) 필수, 바뀐 칸을 이력으로 남김 (미션 기간 내내, 다음 날도)
+    삭제: 완료 전만, 수정 이력이 있으면 불가 (지우면 이력도 사라지므로)
+    """
+    queryset = surgery_records_qs()
+    serializer_class = SurgeryRecordSerializer
+    permission_classes = [IsSurgeryTeam, IsSurgeryRecordOwner]
+
+    def perform_update(self, serializer):
+        record = serializer.instance
+        if not record.visit_department.is_done:
+            serializer.save()
+            return
+
+        reason = str(self.request.data.get('reason', '')).strip()
+        if not reason:
+            raise ValidationError({'detail': '완료된 기록입니다. 수정 사유를 적어주세요.'})
+        before = SurgeryRecord.objects.select_related(
+            'surgeon', 'original__visit_department__visit',
+        ).get(pk=record.pk)
+        with transaction.atomic():
+            after = serializer.save()
+            changes = surgery_record_changes(before, after)
+            if not changes:
+                raise ValidationError({'detail': '바뀐 내용이 없습니다.'})   # atomic 안이라 저장도 취소된다
+            SurgeryRecordHistory.objects.create(
+                record=after, changes=changes, reason=reason[:200], edited_by=self.request.user,
+            )
+
+    def perform_destroy(self, instance):
+        check_surgery_record_editable(instance.visit_department)
+        if instance.history.exists():
+            raise ValidationError({'detail': '수정 이력이 있는 기록은 지울 수 없습니다.'})
+        instance.delete()
+
+
+class SurgeryRecordHistoryView(generics.ListAPIView):
+    """수술 기록 하나의 수정 이력 (최신순) - 그 기록을 쓴 의사 본인·superuser"""
+    serializer_class = SurgeryRecordHistorySerializer
+    permission_classes = [IsSurgeryTeam]
+    pagination_class = None
+
+    def get_queryset(self):
+        record = get_object_or_404(SurgeryRecord.objects.select_related('visit_department'), pk=self.kwargs['pk'])
+        if not owns_visit_department(self.request.user, record.visit_department):
+            raise PermissionDenied('본인이 작성한 수술 기록의 이력만 볼 수 있습니다.')
+        return record.history.select_related('edited_by').order_by('-edited_at', '-id')
+
+
+class DressingDueView(APIView):
+    """
+    드레싱 예정 - 이번 미션에서 오늘 전에 수술 기록이 있고, 오늘 아직 방문 등록을 안 한 환자 (안내·접수·수술팀).
+    드레싱을 여러 날 하기도 해서 미션이 끝날 때까지 보여준다. 가장 최근 수술이 늦은 환자(어제 수술)가 위.
+    환자마다: 가장 최근 수술(날짜·진단명·수술명·집도의 - 접수에서 집도의를 미리 고르는 데 씀), 수술 건수, 마지막 드레싱 날짜.
+    """
+    permission_classes = [IsInfoOrReceptionOrSurgeryTeam]
+
+    def get(self, request):
+        mission = get_current_mission(request.user)
+        if mission is None:
+            return Response([])
+
+        today = timezone.localdate()
+        came_today = set(
+            Visit.objects.filter(mission=mission, visit_date=today).values_list('patient_id', flat=True)
+        )
+        records = (
+            SurgeryRecord.objects.filter(
+                visit_department__visit__mission=mission, visit_department__visit__visit_date__lt=today,
+            )
+            .exclude(visit_department__visit__patient_id__in=came_today)
+            .select_related('visit_department__visit__patient', 'surgeon')
+            .order_by('-visit_department__visit__visit_date', '-id')
+        )
+
+        by_patient = {}
+        for r in records:
+            visit = r.visit_department.visit
+            entry = by_patient.setdefault(visit.patient_id, {
+                'patient': PatientSerializer(visit.patient).data,
+                'last_surgery': None, 'surgery_count': 0, 'last_dressing_date': None,
+            })
+            if r.kind == SurgeryRecord.Kind.SURGERY:
+                entry['surgery_count'] += 1
+                if entry['last_surgery'] is None:   # 날짜 최신순이라 처음 만난 수술이 가장 최근
+                    entry['last_surgery'] = {
+                        'id': r.id, 'visit_date': visit.visit_date, 'diagnosis': r.diagnosis,
+                        'procedure': r.procedure, 'surgeon_id': r.surgeon_id, 'surgeon_name': user_label(r.surgeon),
+                        'days_ago': (today - visit.visit_date).days,
+                    }
+            elif entry['last_dressing_date'] is None:
+                entry['last_dressing_date'] = visit.visit_date
+
+        # 드레싱 기록만 있고 이번 미션 수술 기록이 없는 환자는 빼고, 최근 수술일이 늦은 순 (sorted는 같은 날이면 위 순서 유지)
+        result = [e for e in by_patient.values() if e['last_surgery'] is not None]
+        result.sort(key=lambda e: e['last_surgery']['visit_date'], reverse=True)
+        return Response(result)
 
 
 # =====================================================

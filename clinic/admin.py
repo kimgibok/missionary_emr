@@ -1,6 +1,6 @@
 from django.contrib import admin
 from .models import Mission, Role, MissionMembership, Department, DrugCategory1, DrugCategory2, Patient, Visit, VisitDepartment
-from .models import Drug, DrugBatch, MissionStock, Prescription, PrescriptionDrug, StockAdjustment
+from .models import Drug, DrugBatch, MissionStock, Prescription, PrescriptionDrug, StockAdjustment, SurgeryRecord, SurgeryRecordHistory
 
 @admin.register(Mission)
 class MissionAdmin(admin.ModelAdmin):
@@ -83,3 +83,14 @@ class PrescriptionDrugAdmin(admin.ModelAdmin):
 @admin.register(StockAdjustment)
 class StockAdjustmentAdmin(admin.ModelAdmin):
     list_display = ('adjusted_at', 'drugbatch', 'mission_stock', 'before_qty', 'after_qty', 'reason', 'adjusted_by')
+
+
+@admin.register(SurgeryRecord)
+class SurgeryRecordAdmin(admin.ModelAdmin):
+    list_display = ('visit_department', 'kind', 'diagnosis', 'procedure', 'surgeon', 'created_at')
+    list_filter = ('kind',)
+
+
+@admin.register(SurgeryRecordHistory)
+class SurgeryRecordHistoryAdmin(admin.ModelAdmin):
+    list_display = ('edited_at', 'record', 'reason', 'edited_by')
