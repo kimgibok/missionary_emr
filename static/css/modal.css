@@ -13,6 +13,11 @@
     display: flex;
 }
 
+/* 공용 확인 모달(openModal)은 다른 모달(접수팀 환자 검색 창 등) 위에서 열릴 수 있어 항상 위에 둔다 */
+#modal-overlay {
+    z-index: 110;
+}
+
 .modal-box {
     background: var(--color-surface);
     border-radius: var(--radius);
