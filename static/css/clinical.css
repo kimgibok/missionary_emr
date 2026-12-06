@@ -252,3 +252,55 @@ textarea.field-input {
     color: var(--color-text-muted);
     margin-bottom: 4px;
 }
+/* ---------- 수술팀 - 수술 기록 카드 (surgery.js) ---------- */
+#sg-new .toggle-row {
+    margin-bottom: 10px;
+}
+
+.surgery-line {
+    display: flex;
+    gap: 10px;
+    font-size: 14px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.surgery-key {
+    flex: 0 0 64px;
+    color: var(--color-text-muted);
+    font-size: 13px;
+}
+
+.surgery-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* '수정됨 N' - 눌러서 이력 보기 */
+.surgery-edited {
+    margin-left: 6px;
+    border: none;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.surgery-history {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.surgery-history:last-child {
+    border-bottom: none;
+}
+
+.surgery-history-head {
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.surgery-before {
+    color: var(--color-text-muted);
+    text-decoration: line-through;
+}

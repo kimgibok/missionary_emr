@@ -72,6 +72,41 @@
     width: auto;
     margin-bottom: 16px;
 }
+
+/* 접수: [+ 환자 검색 / 신규 등록] 옆에 [드레싱 예정] */
+.intake-trigger-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.intake-trigger-row .intake-trigger {
+    margin-bottom: 0;
+}
+
+/* [드레싱 예정 N명] 버튼 (안내·접수) */
+.btn-secondary.dressing-due-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    padding: 8px 12px;
+}
+
+/* 드레싱 예정 모달 - 수술 날짜별 묶음 */
+.dressing-due-list {
+    margin: 12px 0 16px;
+}
+
+.dressing-due-group {
+    margin: 14px 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-text-muted);
+}
 /* 표가 들어가는 모달 (openModal({ wide: true })) */
 .modal-box.is-wide {
     max-width: 640px;

@@ -2,6 +2,7 @@ const ROLE_PAGE_MAP = {
     '안내팀': '/info/',
     '접수팀': '/reception/',
     '진료팀': '/clinical/',
+    '수술팀': '/surgery/',
     '약국팀': '/pharmacy/',
 };
 

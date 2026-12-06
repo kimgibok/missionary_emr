@@ -64,7 +64,7 @@ missionary_emr/
 │   ├─ css/                 base.css(토큰·공통 컴포넌트), login, nav, page, modal, info, reception, clinical, pharmacy(조제지 인쇄 포함), admin
 │   ├─ js/                  api.js(apiFetch·apiDownload·apiUpload·clearAuth), common.js(escapeHtml·showToast·patientMeta·doctorLabel·byId·todayStr·dateTimeLabel·expiryText·폼 도우미·statTileHtml·openPatientEditModal),
 │   │                       nav.js, modal.js, login.js, select_mission.js,
-│   │                       patient-intake.js, info.js, reception.js, clinical.js, pharmacy.js, admin.js
+│   │                       patient-intake.js, info.js, reception.js, clinical.js(진료·수술 공용), surgery.js(수술 기록 - clinical.js 다음), pharmacy.js, admin.js
 │   └─ fonts/               Pretendard-{Regular,Medium,SemiBold,Bold}.woff2
 └─ db/emr.db                (gitignore)
 ```
@@ -269,7 +269,7 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 - 드레싱 흐름: 보통 다음 날 진료 시작 전에 전날까지 수술한 환자가 먼저 와서 드레싱을 한다(항상은 아니고 중간에 오기도 한다).
   가장 먼저 받는 건 안내팀이므로 **"드레싱 예정" 목록을 안내·접수 화면 둘 다에** 보여준다.
   드레싱 예정은 수술 후 **미션이 끝날 때까지**(여러 날 드레싱), 오늘 이미 방문 등록한 환자는 뺀다. 드레싱 기록은 원래 수술의 진단명·수술명을 보여주고 **비고만** 적는다.
-- 진행: 1단계 백엔드 ✅ / 2단계 수술팀 페이지(진료 화면 재사용 + 수술 기록 카드, 드레싱 먼저) / 3단계 안내·접수(드레싱 예정 목록, '드레싱' 태그, 주호소 빠른 버튼, 집도의 미리 고르기) / 4단계 관리자(수술 리스트 엑셀 시트 - 양식 그대로, 수술 통계, 의사별에 수술팀)
+- 진행: 1단계 백엔드 ✅(PR #34) / 2단계 수술팀 페이지 + 3단계 안내·접수 드레싱 ✅(`feature/surgery-page`, 드레싱 흐름을 처음부터 확인하려고 같이 함) / 4단계 관리자(수술 리스트 엑셀 시트 - 양식 그대로, 수술 통계, 의사별에 수술팀)
 - 1단계에서 만든 것:
   - `SurgeryRecord`(0013): 배정 · 구분(surgery/dressing) · 진단명 · 수술명 · 집도의(비우면 배정 의사) · 비고 · `original`(드레싱의 원래 수술) · 시각. 한 배정에 여러 건. 수술은 수술명 필수.
   - 진료과 `GS`(0014, 데이터 마이그레이션).
@@ -281,6 +281,24 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
   - `wait-counts`: 진료팀 + 수술팀(뒤쪽), `is_surgeon`.
   - API: `GET/POST surgery-records/`(`?visit_department=` 내 배정 기록 / `?patient=` 그 환자의 이번 미션 수술 - 드레싱 연결용, 수술팀), `PATCH/DELETE surgery-records/<pk>/`(본인 - PATCH는 완료 후면 `reason` 필수, DELETE는 완료 전·이력 없을 때만, 응답에 `edit_count`), `GET surgery-records/<pk>/history/`(수정 이력 최신순, 본인),
     `GET surgery-records/dressing-due/`(안내·접수·수술팀 - 환자·최근 수술(`surgeon_id`·`days_ago`)·수술 건수·마지막 드레싱 날짜, 최근 수술일 늦은 순).
+- 2단계 수술팀 페이지 `/surgery/`:
+  - `clinical.html`을 같이 쓴다(`config/urls.py`의 `extra_context={'page': 'surgery'}` → `<body data-page="surgery">`, 제목·안내 문구·수술 기록 카드·`surgery.js`만 `{% if page == 'surgery' %}`).
+  - `clinical.js`는 `IS_SURGERY_PAGE`와 `pageHooks`(onOpen·onReadOnly·completeBlocker·completeNotes)만 두고, 수술 기록 기능은 `surgery.js`가 그 자리에 끼운다. 진료 기능을 고치면 수술팀 화면도 같이 바뀐다.
+  - 대기 목록: `visit-departments/` 응답의 `post_op`(이번 미션에서 이 방문 전 날짜에 수술한 환자) → '드레싱' 태그 + 맨 위(그다음 등록번호순, 정렬은 화면에서 - 진료팀 화면은 그대로).
+  - **작성 폼은 모달**(사용자 요청 2026-12-06, 진료팀도 같이): 패널에는 저장된 수술 기록·처방만 보이고 [+ 기록 추가]·[+ 처방 작성]으로 `#sg-modal-overlay`·`#rx-modal-overlay`를 연다.
+    폼 HTML·id는 그대로 모달 틀로만 감쌌다(약 검색·장바구니 코드 그대로). 저장하면 닫히고, [닫기]는 입력을 남긴다(다른 환자를 열면 비워짐). 완료된 배정은 버튼을 숨긴다.
+  - 수술 기록: 구분(수술/드레싱) - 수술한 적 있으면 드레싱이 기본이고 가장 최근 수술을 미리 고름. 집도의 기본 = 나(선택지는 `wait-counts`의 수술팀). 처방 진료과 기본 = GS.
+    카드마다 [수정](완료 후엔 모달에 수정 사유 칸)·[삭제](완료 전만)·'수정됨 N'(눌러서 이력). 완료하려면 기록 1건 이상(화면에서도 미리 안내).
+  - 로그인 라우팅·미션 선택: 수술팀 → `/surgery/`, 관리자 nav에 수술팀. 전과 모달의 수술팀 의사에 '수술' 표시.
+- 3단계 안내·접수 드레싱:
+  - '드레싱 예정'은 **버튼 → 모달**(사용자 요청 - 수술 환자가 많아지면 목록이 길어서): 안내는 '환자 검색' 카드 머리, 접수는 [+ 환자 검색 / 신규 등록] 옆에 [드레싱 예정 N명].
+    모달(`partials/dressing_due_modal.html`) = 이름 찾기 + 최근 수술 날짜별 묶음('어제 수술 (12/05)'이 위). 오늘 전 수술 환자 전부를 미션 끝까지 보여준다(여러 날 드레싱).
+    10초마다 갱신(안내 화면도 이제 10초 갱신). [방문 등록] = 모달 닫고 체중 모달 → 방문 등록.
+    나중에 고려: 수술팀이 [드레싱 끝]을 표시하면 목록에서 빼기(DB 칸 필요) - 현장 피드백 보고 정한다.
+    공용 코드는 `patient-intake.js`: `initPatientIntake()`가 `{ openVisitModal(patient) }`를 돌려주고, `initDressingDue({ intake })`가 목록을 그린다.
+  - 접수: `post_op_annotations()`(views.py)로 방문 목록·상세에 `post_op`, 상세에 `post_op_surgeon`(최근 수술 집도의) → 목록 '드레싱' 태그, 접수 폼 안내 문구,
+    주호소 [드레싱] 빠른 버튼, 아직 배정이 없으면 집도의를 미리 체크(저장 전이라 바꿀 수 있음). 의사 목록의 수술팀에 '수술' 표시.
+    새로 등록한 방문은 POST 응답에 post_op이 없어 `/visits/<id>/`를 다시 받아 접수 폼을 연다.
 1. 통계 PDF + 날짜별(날짜별 진료과)·의사별 통계 + 통계 종류 드롭다운 → `feature/admin-stats-tabs`
 2. 약 엑셀 import·export를 관리자 화면에서(비개발자용) → `feature/drug-excel-io`. [약품] 탭 [엑셀 내려받기] / [엑셀 올리기](미리보기 → 가져오기).
    표준 양식 = '사용법' 시트 + **분류 = 시트**('약속처방 - OS'처럼 ' - '가 있는 분류는 '약속처방' 한 시트로 묶고 그 시트에만 맨 앞 '분류' 열).

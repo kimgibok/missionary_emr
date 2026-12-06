@@ -1,7 +1,7 @@
 from collections import defaultdict
 
 from django.db import transaction
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, Subquery, Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -38,6 +38,22 @@ def get_current_mission(user):
     """로그인한 유저의 현재 진행중인 미션 (여러 개면 일단 첫 번째로 처리)"""
     membership = get_active_memberships(user).first()
     return membership.mission if membership else None
+
+
+def post_op_annotations(prefix=''):
+    """
+    '수술 후 다시 온 환자(드레싱)' 표시용 annotate - 이번 미션에서 이 방문 전 날짜에 '수술' 기록이 있는지.
+    post_op = 있으면 True, post_op_surgeon = 가장 최근 수술의 집도의 id (접수에서 미리 체크)
+    prefix: Visit 쿼리면 '', VisitDepartment 쿼리면 'visit__'
+    """
+    earlier = SurgeryRecord.objects.filter(
+        kind=SurgeryRecord.Kind.SURGERY,
+        visit_department__visit__patient_id=OuterRef(f'{prefix}patient_id'),
+        visit_department__visit__mission_id=OuterRef(f'{prefix}mission_id'),
+        visit_department__visit__visit_date__lt=OuterRef(f'{prefix}visit_date'),
+    )
+    latest_surgeon = earlier.order_by('-visit_department__visit__visit_date', '-id').values('surgeon_id')[:1]
+    return {'post_op': Exists(earlier), 'post_op_surgeon': Subquery(latest_surgeon)}
 
 
 # =====================================================
@@ -92,6 +108,7 @@ class VisitListCreateView(generics.ListCreateAPIView):
             Visit.objects.filter(mission=mission)
             .select_related('patient')
             .prefetch_related('visit_departments__user__primary_department')
+            .annotate(**post_op_annotations())
         )
 
         status_param = self.request.query_params.get('status')
@@ -130,9 +147,15 @@ class VisitListCreateView(generics.ListCreateAPIView):
 
 
 class VisitVitalsUpdateView(generics.RetrieveUpdateAPIView):
-    """접수팀·진료팀 공용 - 접수 기록 조회 + vitals/병력 입력·수정"""
-    queryset = Visit.objects.select_related('patient').prefetch_related('visit_departments__user__primary_department')
+    """접수팀·진료팀 공용 - 접수 기록 조회 + vitals/병력 입력·수정 (조회에 post_op·post_op_surgeon)"""
     permission_classes = [IsReceptionOrClinicalTeam]
+
+    def get_queryset(self):
+        return (
+            Visit.objects.select_related('patient')
+            .prefetch_related('visit_departments__user__primary_department')
+            .annotate(**post_op_annotations())
+        )
 
     def get_serializer_class(self):
         if self.request.method in ('PATCH', 'PUT'):
@@ -185,7 +208,7 @@ class DoctorWaitCountsView(APIView):
 
 class VisitDepartmentListCreateView(generics.ListCreateAPIView):
     """
-    GET: 진료팀 내 배정 목록 (오늘만)
+    GET: 진료팀·수술팀 내 배정 목록 (오늘만, post_op = 수술 후 다시 온 환자)
         ?is_done=false → 등록번호 순 / ?is_done=true → 완료 시각 최신순
     POST: 접수팀 배정 + 진료팀 전과(추가 배정) 공용, 배정한 사람(assigned_by) 기록
     """
@@ -201,9 +224,11 @@ class VisitDepartmentListCreateView(generics.ListCreateAPIView):
         return [IsClinicalTeam()]
 
     def get_queryset(self):
+        # post_op = 수술 후 다시 온 환자 (수술팀 화면에서 '드레싱' 표시·맨 위로)
         qs = (
             VisitDepartment.objects.filter(user=self.request.user, visit__visit_date=timezone.localdate())
             .select_related('visit__patient')
+            .annotate(post_op=post_op_annotations('visit__')['post_op'])
         )
         is_done = self.request.query_params.get('is_done', '').lower()
         if is_done == 'true':

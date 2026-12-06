@@ -10,6 +10,7 @@
 //   8. 다른 의사 처방 (진료 완료분, 읽기 전용)
 //   9. 새 처방 작성
 // escapeHtml, patientMeta, doctorLabel, showToast, byId는 common.js
+// 수술팀 페이지(/surgery/)도 이 파일을 그대로 쓰고, surgery.js가 아래 pageHooks 자리에 수술 기록 기능을 끼운다
 // =====================================================
 
 const REFRESH_MS = 10000;
@@ -28,6 +29,15 @@ let rxList = [];                // 내 배정의 처방 목록
 let editingRx = null;           // 편집 중인 처방 { id, items } - 한 번에 하나만
 let rxCart = [];                // 새 처방 장바구니
 let rxCategories = [];          // 처방할 수 있는 약의 분류 [{id, name, cat2: [{id, name}]}] - 새 처방의 분류 선택지
+
+// ----- 수술팀 페이지 -----
+const IS_SURGERY_PAGE = document.body.dataset.page === 'surgery';
+const pageHooks = {             // surgery.js가 채운다 (진료팀 페이지에서는 전부 null)
+    onOpen: null,               // async (assignment) - 상세를 열 때
+    onReadOnly: null,           // (done) - 완료/완료 취소로 읽기 전용이 바뀔 때
+    completeBlocker: null,      // () => 완료를 막을 안내 문구 (없으면 null)
+    completeNotes: null,        // () => 완료 확인창에 더할 문구(HTML) 배열
+};
 
 
 // =====================================================
@@ -49,6 +59,7 @@ function assignItemHtml(a) {
                 <span class="queue-item-name">${escapeHtml(a.visit.patient.name_kr)}</span>
                 <span class="queue-item-meta">${escapeHtml(patientMeta(a.visit))}</span>
             </span>
+            ${IS_SURGERY_PAGE && a.post_op ? '<span class="doctor-tag dressing-tag">드레싱</span>' : ''}
             <span class="doctor-tag${a.is_done ? '' : ' waiting'}">${a.is_done ? doneTimeLabel(a.done_at) : '대기'}</span>
         </button>`;
 }
@@ -60,8 +71,15 @@ function renderQueue(listId, badgeId, data, emptyText) {
         : data.results.map(assignItemHtml).join('');
 }
 
+// 수술팀은 드레싱 환자(post_op)를 맨 위로, 그다음 등록번호 순
+function sortWaiting(data) {
+    if (!IS_SURGERY_PAGE) return data;
+    const results = [...data.results].sort((a, b) => (b.post_op - a.post_op) || (a.visit.reg_no - b.visit.reg_no));
+    return { ...data, results };
+}
+
 function renderAssignList() {
-    renderQueue('assign-list', 'assign-count', assignList.waiting, '대기 중인 환자가 없습니다.');
+    renderQueue('assign-list', 'assign-count', sortWaiting(assignList.waiting), '대기 중인 환자가 없습니다.');
     renderQueue('done-assign-list', 'done-assign-count', assignList.done, '아직 진료를 완료한 환자가 없습니다.');
     placePanel();
 }
@@ -157,8 +175,12 @@ async function openAssignment(id) {
         renderAssignList();
         scrollToSelected();
         resetRxForm();
+        closeRxModal();
         editingRx = null;
-        await Promise.all([loadPrescriptions(id), loadOtherPrescriptions()]);
+        await Promise.all([
+            loadPrescriptions(id), loadOtherPrescriptions(),
+            pageHooks.onOpen ? pageHooks.onOpen(a) : null,
+        ]);
     } catch (err) {
         showToast(err.message, true);
     }
@@ -182,6 +204,7 @@ function requestOpenAssignment(id) {
 }
 
 function resetPanel() {
+    closeRxModal();
     currentAssignment = null;
     editingRx = null;
     isDirty = false;
@@ -222,10 +245,12 @@ function applyReadOnly() {
     byId('cl-vitals-form').querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = done; });
     byId('cl-vitals-submit').hidden = done;
     byId('cl-edit-patient-btn').hidden = done;
-    byId('cl-new-rx').hidden = done;
+    byId('cl-new-rx-btn').hidden = done;
+    if (done) closeRxModal();
     byId('cl-transfer-btn').hidden = done;
     byId('cl-complete-btn').hidden = done;
     byId('cl-uncomplete-btn').hidden = !done;
+    if (pageHooks.onReadOnly) pageHooks.onReadOnly(done);
 }
 
 byId('cl-close-btn').addEventListener('click', requestClosePanel);
@@ -412,7 +437,7 @@ async function openTransferModal() {
         return `
             <label class="doctor-option">
                 <input type="checkbox" data-doctor-id="${d.doctor_id}" data-doctor-name="${escapeHtml(d.doctor_name)}">
-                <span class="doctor-option-name">${doctorLabel(d.doctor_name, d.department_code)}</span>
+                <span class="doctor-option-name">${doctorLabel(d.doctor_name, d.department_code)}${d.is_surgeon ? ' <span class="doctor-tag dressing-tag">수술</span>' : ''}</span>
                 <span class="doctor-option-wait">${d.waiting_count}명 대기</span>
             </label>`;
     }).join('');
@@ -516,12 +541,18 @@ function requestComplete() {
         showToast('처방을 하나 이상 저장해야 진료를 완료할 수 있습니다. 약이 없으면 약 없이 처방을 저장해주세요.', true);
         return;
     }
+    const blocker = pageHooks.completeBlocker ? pageHooks.completeBlocker() : null;
+    if (blocker) {
+        showToast(blocker, true);
+        return;
+    }
 
     const othersWaiting = currentAssignment.visit.assignments
         .filter((x) => x.id !== currentAssignment.id && !x.is_done);
     const notes = [
         `<p class="modal-note">작성한 처방 ${rxList.length}건으로 진료를 마칩니다. 완료 후에는 수정할 수 없고, 약국 수령 전까지만 [완료 취소]로 되돌릴 수 있어요.</p>`,
     ];
+    if (pageHooks.completeNotes) notes.push(...pageHooks.completeNotes());
     if (othersWaiting.length > 0) {
         const names = othersWaiting.map((x) => escapeHtml(x.doctor_name)).join(', ');
         notes.push(`<p class="modal-note">다른 의사(${names}) 진료가 끝나야 약국 대기에 올라갑니다.</p>`);
@@ -956,6 +987,9 @@ async function loadDepartments() {
         byId('rx-department').innerHTML = departments
             .map((d) => `<option value="${d.id}">${escapeHtml(d.name)}</option>`)
             .join('');
+        // 수술팀은 진료과 기본값을 GS(일반외과)로
+        const gs = IS_SURGERY_PAGE && departments.find((d) => d.name === 'GS');
+        if (gs) byId('rx-department').value = gs.id;
     } catch (err) {
         console.error(err);
     }
@@ -1133,11 +1167,12 @@ async function saveNewPrescription() {
             }
         }
 
-        // resetRxForm()이 오류 칸을 비우므로 안내는 그 다음에 쓴다
+        // 저장되면 모달을 닫고 패널의 처방 목록으로 돌아간다
         resetRxForm();
+        closeRxModal();
         if (failedDrugs.length > 0) {
-            errorEl.textContent = `처방은 저장됐지만 다음 약은 빠졌습니다: ${failedDrugs.join(', ')}. `
-                + '아래 처방 카드를 확인하고 필요하면 새 처방으로 다시 담아주세요.';
+            showToast(`처방은 저장됐지만 다음 약은 빠졌습니다: ${failedDrugs.join(', ')}. `
+                + '처방 카드를 확인하고 필요하면 새 처방으로 다시 담아주세요.', true);
         } else {
             isDirty = false;
             showToast('처방을 저장했습니다.');
@@ -1180,6 +1215,21 @@ byId('rx-cart').addEventListener('input', (e) => {
 });
 
 byId('rx-save-btn').addEventListener('click', saveNewPrescription);
+
+// 새 처방은 모달에서 쓴다 - [닫기]는 입력을 지우지 않는다 (다시 열면 이어서, 다른 환자를 열면 비워짐)
+const rxModal = byId('rx-modal-overlay');
+
+function openRxModal() {
+    if (!currentAssignment || currentAssignment.is_done) return;
+    rxModal.classList.add('open');
+}
+
+function closeRxModal() {
+    rxModal.classList.remove('open');
+}
+
+byId('cl-new-rx-btn').addEventListener('click', openRxModal);
+byId('rx-modal-close').addEventListener('click', closeRxModal);
 
 
 // =====================================================

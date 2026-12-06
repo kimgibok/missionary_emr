@@ -1,0 +1,10 @@
+<!-- 드레싱 예정 (안내·접수 공용) - [드레싱 예정] 버튼으로 연다. 내용은 patient-intake.js의 initDressingDue() -->
+<div class="modal-overlay" id="dressing-due-overlay">
+    <div class="modal-box wide">
+        <h3 class="modal-title">드레싱 예정</h3>
+        <p class="modal-note">오늘 전에 수술했고 오늘 아직 등록하지 않은 환자예요. 최근 수술 날짜별로 묶었고, 환자가 오면 [방문 등록]을 눌러주세요.</p>
+        <input class="field-input" type="search" id="dressing-due-search" placeholder="이름으로 찾기">
+        <div id="dressing-due-list" class="dressing-due-list"></div>
+        <button class="btn-secondary" type="button" id="dressing-due-close">닫기</button>
+    </div>
+</div>

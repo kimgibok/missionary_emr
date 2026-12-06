@@ -12,6 +12,7 @@ let pendingDoctorIds = new Set();  // 이번에 새로 배정하려고 체크한
 let readOnly = false;              // 배정된 진료가 모두 끝난 방문이면 true
 let isDirty = false;               // 입력 중인 내용이 있는지
 let isBusy = false;                // 저장/취소 요청 중이면 자동 새로고침을 잠시 멈춤
+let dressingDue = null;            // 드레싱 예정 목록 (2부 끝에서 initDressingDue)
 
 const REFRESH_MS = 10000;
 const intakeCard = byId('intake-card');
@@ -38,7 +39,7 @@ function renderQueueItem(visit, showDoctors) {
         <button type="button" class="queue-item${selected}" data-visit-id="${visit.id}">
             <span class="queue-item-no ticket-number">${visit.reg_no}</span>
             <span class="queue-item-main">
-                <span class="queue-item-name">${escapeHtml(visit.patient.name_kr)}</span>
+                <span class="queue-item-name">${escapeHtml(visit.patient.name_kr)}${visit.post_op ? ' <span class="doctor-tag dressing-tag">드레싱</span>' : ''}</span>
                 <span class="queue-item-meta">${escapeHtml(patientMeta(visit))}</span>
                 ${doctorsHtml}
             </span>
@@ -139,7 +140,7 @@ async function refreshAll(force = false) {
     if (document.hidden && !force) return;
 
     try {
-        await Promise.all([loadLists(), loadDoctors()]);
+        await Promise.all([loadLists(), loadDoctors(), dressingDue ? dressingDue.load() : null]);
     } catch (err) {
         console.error(err);
         if (force) showToast(err.message, true);
@@ -208,7 +209,28 @@ function fillForm(v) {
     setVal('symptom_duration', v.symptom_duration);
     updatePregVisibility();
     updateDetailVisibility();
+    updateDressingHint(v);
 }
+
+// ----- 수술 후 드레싱 환자 (post_op) -----
+// 안내 문구 + 주호소 [드레싱] 버튼. 아직 배정이 없으면 최근 수술의 집도의를 미리 체크한다(저장 전이라 바꿀 수 있음)
+function updateDressingHint(v) {
+    const postOp = Boolean(v.post_op);
+    byId('dressing-notice').hidden = !postOp || isVisitReadOnly(v);
+    byId('cc-dressing-btn').hidden = !postOp;
+}
+
+function preselectSurgeon(v) {
+    if (!v.post_op || !v.post_op_surgeon || (v.assignments || []).length > 0) return;
+    pendingDoctorIds.add(v.post_op_surgeon);
+}
+
+byId('cc-dressing-btn').addEventListener('click', () => {
+    const input = byId('chief_complaint');
+    const text = input.value.trim();
+    if (!text.includes('드레싱')) input.value = text ? `${text}, 드레싱` : '드레싱';
+    isDirty = true;
+});
 
 function readIntakePayload() {
     const isFemale = currentVisit.patient.sex === 'F';
@@ -284,7 +306,7 @@ function renderDoctorPicker() {
             parts.push(`
                 <label class="doctor-option">
                     <input type="checkbox" data-doctor-id="${d.doctor_id}"${pendingDoctorIds.has(d.doctor_id) ? ' checked' : ''}${readOnly ? ' disabled' : ''}>
-                    <span class="doctor-option-name">${doctorLabel(d.doctor_name, d.department_code)}</span>
+                    <span class="doctor-option-name">${doctorLabel(d.doctor_name, d.department_code)}${d.is_surgeon ? ' <span class="doctor-tag dressing-tag">수술</span>' : ''}</span>
                     <span class="doctor-option-wait">${d.waiting_count}명 대기</span>
                 </label>`);
         }
@@ -373,6 +395,7 @@ async function openVisit(id) {
         pendingDoctorIds = new Set();
         readOnly = isVisitReadOnly(visit);
         submitLabel = visit.chief_complaint ? '수정 저장' : '저장 및 배정';
+        preselectSurgeon(visit);
         fillForm(visit);
         applyReadOnly();
         isDirty = false;
@@ -561,13 +584,21 @@ function closeIntakeModal() {
 byId('open-intake-modal-btn').addEventListener('click', openIntakeModal);
 byId('intake-modal-close').addEventListener('click', closeIntakeModal);
 
-initPatientIntake({
-    onVisitCreated: (visit) => {
-        closeIntakeModal(); 
+const intake = initPatientIntake({
+    onVisitCreated: async (created) => {
+        closeIntakeModal();
 
+        // 드레싱 표시(post_op)·집도의가 필요해서 방문을 다시 받는다 (POST 응답에는 없음). 실패하면 POST 응답으로
+        let visit;
+        try {
+            visit = await apiFetch(`/visits/${created.id}/`);
+        } catch (err) {
+            visit = { ...created, assignments: [] };
+        }
         currentVisit = visit;
-        currentVisit.assignments = [];
+        currentVisit.assignments = currentVisit.assignments || [];
         pendingDoctorIds = new Set();
+        preselectSurgeon(visit);
         readOnly = false;
         submitLabel = '저장 및 배정';
         fillForm(visit);
@@ -580,6 +611,10 @@ initPatientIntake({
         showToast(`${visit.patient.name_kr}님 등록번호 ${visit.reg_no}번 발급 — 바로 접수를 진행해주세요.`);
         intakeCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
-        refreshAll(true);   // 접수 대기 목록에 반영
+        refreshAll(true);   // 접수 대기·드레싱 예정 목록에 반영
     },
 });
+
+// 드레싱 예정 - [방문 등록]은 위의 체중 입력 → 방문 등록 → 바로 접수 폼 (onVisitCreated)
+dressingDue = initDressingDue({ intake });
+dressingDue.load();
