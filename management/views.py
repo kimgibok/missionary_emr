@@ -11,6 +11,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, Side
 from rest_framework import generics, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -21,8 +22,9 @@ from clinic.drug_excel import INVALID_SHEET_CHARS, DrugImporter, export_workbook
 from clinic.middleware import get_site_time_zone
 from clinic.models import (
     Drug, DrugCategory1, DrugCategory2, DrugBatch, Mission, MissionMembership, MissionStock,
-    Prescription, PrescriptionDrug, SiteConfig, StockAdjustment, Visit,
+    Prescription, PrescriptionDrug, SiteConfig, StockAdjustment, SurgeryRecord, Visit,
 )
+from clinic.permissions import DOCTOR_ROLES
 
 from . import mfds
 from .permissions import IsSuperUser
@@ -669,30 +671,42 @@ def compute_doctor_stats(mission):
     """
     의사별 진료 수 - 진료 완료된 배정의 처방 기준(환자 통계와 같은 기준).
     patients: 진료한 환자(방문) 수, prescriptions: 처방 건수, departments: 그 의사가 처방한 진료과별 환자 수.
-    doctors = 이번 미션 진료팀 멤버만(0명 포함). 진료팀이 아닌 계정(관리자 테스트 등)이 쓴 처방은
+    doctors = 이번 미션 진료팀·수술팀 멤버만(0명 포함). 진료팀·수술팀이 아닌 계정(관리자 테스트 등)이 쓴 처방은
     others에 건수만 모은다 - 환자 통계에는 들어가므로, 숫자가 안 맞을 때 이유를 알 수 있게.
+    수술팀은 is_surgeon과 surgeries·dressings(집도의 기준 수술·드레싱 기록 수)를 같이 준다.
     """
     base = Prescription.objects.filter(visit_department__visit__mission=mission, visit_department__is_done=True)
     doctors = {}
     others = {'prescriptions': 0, 'visits': set(), 'names': set()}
 
-    def doctor(user):
+    def doctor(user, is_surgeon):
         return doctors.setdefault(user.id, {
             'doctor_id': user.id,
             'name': user.name or user.username,
             'department_code': user.primary_department.name if user.primary_department else None,
+            'is_surgeon': is_surgeon,
             'patients': 0, 'prescriptions': 0, 'child': 0, 'adult': 0, 'departments': {},
+            'surgeries': 0, 'dressings': 0,
         })
 
-    for m in MissionMembership.objects.filter(mission=mission, role__name='진료팀').select_related('user__primary_department'):
-        doctor(m.user)
+    for m in (
+        MissionMembership.objects.filter(mission=mission, role__name__in=DOCTOR_ROLES)
+        .select_related('user__primary_department', 'role')
+    ):
+        doctor(m.user, m.role.name == '수술팀')
+
+    for r in (
+        SurgeryRecord.objects.filter(visit_department__visit__mission=mission, surgeon_id__in=list(doctors))
+        .values('surgeon_id', 'kind').annotate(c=Count('id'))
+    ):
+        doctors[r['surgeon_id']]['surgeries' if r['kind'] == SurgeryRecord.Kind.SURGERY else 'dressings'] = r['c']
 
     seen_visits = set()
     for p in base.select_related(
         'department', 'visit_department__user__primary_department', 'visit_department__visit__patient',
     ):
         vd = p.visit_department
-        if vd.user_id not in doctors:   # 이번 미션 진료팀이 아님
+        if vd.user_id not in doctors:   # 이번 미션 진료팀·수술팀이 아님
             others['prescriptions'] += 1
             others['visits'].add(vd.visit_id)
             others['names'].add(vd.user.name or vd.user.username)
@@ -722,6 +736,73 @@ def compute_doctor_stats(mission):
             'names': sorted(others['names']),
         },
     }
+
+
+def compute_surgery_stats(mission):
+    """
+    수술 통계 - 수술 기록(SurgeryRecord) 기준. 완료 전 기록도 넣는다(수술은 이미 한 것이므로 - 완료를 깜빡해도 리스트에서 빠지지 않게).
+    surgeries: 예전 종이 양식(OP list)과 같은 칸 - 전체 연번·일자·일자별 연번·등록번호·이름·성별·나이·진단명·수술명·집도의·비고
+              (날짜순, 같은 날은 기록한 순서). 드레싱은 리스트에 넣지 않고 건수만 센다.
+    daily: 날짜마다 수술·드레싱 건수 / by_procedure: 수술명별(대소문자·앞뒤 공백 무시) / by_surgeon: 집도의별 수술·드레싱
+    """
+    records = (
+        SurgeryRecord.objects.filter(visit_department__visit__mission=mission)
+        .select_related('visit_department__visit__patient', 'surgeon')
+        .order_by('visit_department__visit__visit_date', 'id')
+    )
+    surgeries, daily, by_procedure, by_surgeon = [], {}, {}, {}
+    day_seq = {}
+    patients = set()
+    for r in records:
+        visit = r.visit_department.visit
+        day = daily.setdefault(visit.visit_date, {'date': visit.visit_date, 'surgeries': 0, 'dressings': 0})
+        surgeon = (r.surgeon.name or r.surgeon.username) if r.surgeon else '(없음)'
+        per_surgeon = by_surgeon.setdefault(surgeon, {'name': surgeon, 'surgeries': 0, 'dressings': 0})
+        if r.kind == SurgeryRecord.Kind.DRESSING:
+            day['dressings'] += 1
+            per_surgeon['dressings'] += 1
+            continue
+        day['surgeries'] += 1
+        per_surgeon['surgeries'] += 1
+        patients.add(visit.patient_id)
+        key = r.procedure.strip().lower()
+        by_procedure.setdefault(key, {'name': r.procedure.strip(), 'count': 0})['count'] += 1
+        day_seq[visit.visit_date] = day_seq.get(visit.visit_date, 0) + 1
+        surgeries.append({
+            'id': r.id,
+            'seq': len(surgeries) + 1,
+            'date': visit.visit_date,
+            'day_seq': day_seq[visit.visit_date],
+            'reg_no': visit.reg_no,
+            'name': visit.patient.name_kr,
+            'sex': visit.patient.sex,
+            'age': visit.visit_date.year - visit.patient.birth_year,
+            'diagnosis': r.diagnosis,
+            'procedure': r.procedure,
+            'surgeon': '' if r.surgeon is None else surgeon,
+            'note': r.note,
+        })
+    days = [daily[d] for d in sorted(daily)]
+    return {
+        'surgeries': surgeries,
+        'daily': days,
+        'by_procedure': sorted(by_procedure.values(), key=lambda x: (-x['count'], x['name'].lower())),
+        'by_surgeon': sorted(by_surgeon.values(), key=lambda x: (-x['surgeries'], -x['dressings'], x['name'])),
+        'total': {
+            'surgeries': len(surgeries),
+            'dressings': sum(d['dressings'] for d in days),
+            'patients': len(patients),
+            'days': sum(1 for d in days if d['surgeries'] > 0),
+        },
+    }
+
+
+class SurgeryStatsView(APIView):
+    """수술 통계 (?mission=) - 수술 리스트(예전 OP list 양식 칸) · 날짜별 · 수술명별 · 집도의별"""
+    permission_classes = [IsSuperUser]
+
+    def get(self, request):
+        return Response(compute_surgery_stats(get_mission_param(request)))
 
 
 class VisitStatsView(APIView):
@@ -795,13 +876,16 @@ def add_daily_doctor_sheets(wb, daily, doctor_stats):
             ws.append([str(r['date']), dept, *values, sum(values)])
 
     ws = wb.create_sheet('의사별')
-    ws.append(['의사', '전문과', '진료 환자 수', '처방 건수', '소아', '성인'])
+    ws.append(['의사', '팀', '전문과', '진료 환자 수', '처방 건수', '소아', '성인', '수술', '드레싱'])
     for d in doctors:
-        ws.append([d['name'], d['department_code'] or '', d['patients'], d['prescriptions'], d['child'], d['adult']])
+        ws.append([
+            d['name'], '수술팀' if d['is_surgeon'] else '진료팀', d['department_code'] or '',
+            d['patients'], d['prescriptions'], d['child'], d['adult'], d['surgeries'], d['dressings'],
+        ])
     others = doctor_stats['others']
     if others['prescriptions']:
         ws.append([])
-        ws.append([f"진료팀이 아닌 계정({', '.join(others['names'])})이 쓴 처방 {others['prescriptions']}건"
+        ws.append([f"진료팀·수술팀이 아닌 계정({', '.join(others['names'])})이 쓴 처방 {others['prescriptions']}건"
                    f"(환자 {others['patients']}명)은 의사별에 넣지 않았습니다."])
 
     ws = wb.create_sheet('의사×진료과')
@@ -840,8 +924,111 @@ def add_drug_stats_sheets(wb, stats):
         ])
 
 
+def korean_date(d):
+    return f'{d.year}년 {d.month}월 {d.day}일'
+
+
+OP_HEADERS = ['연번', '등록번호', '이름', '성별', '나이', '진단명', '수술명', '집도의', '비고']
+OP_WIDTHS = [6, 9, 16, 6, 6, 30, 24, 12, 20]
+THIN = Side(style='thin', color='999999')
+CELL_BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+
+
+def op_row(ws, values, bold=False):
+    """표 한 줄 - 테두리 + (머리줄이면 굵게·가운데)"""
+    ws.append(values)
+    for cell in ws[ws.max_row]:
+        cell.border = CELL_BORDER
+        if bold:
+            cell.font = Font(bold=True)
+            cell.alignment = Alignment(horizontal='center')
+
+
+def op_title(ws, title, width):
+    ws.append([title])
+    ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=width)
+    cell = ws.cell(row=ws.max_row, column=1)
+    cell.font = Font(bold=True, size=14)
+    cell.alignment = Alignment(horizontal='center')
+    ws.append([])
+
+
+def add_surgery_sheets(wb, mission, stats):
+    """
+    예전 종이 양식(db/OP list_서식) 그대로:
+    '수술 일자별' = 날짜마다 제목·장소·일자 + 표(연번·등록번호·이름·성별·나이·진단명·수술명·집도의·비고)
+    '수술 전체' = 전체 연번·일자·일자별 연번 + 같은 칸 / '수술 통계' = 날짜별 수술·드레싱, 수술명별, 집도의별
+    """
+    surgeries = stats['surgeries']
+
+    ws = wb.create_sheet('수술 일자별')
+    for i, width in enumerate(OP_WIDTHS):
+        ws.column_dimensions[chr(65 + i)].width = width
+    if not surgeries:
+        ws.append(['이 미션에는 수술 기록이 없습니다.'])
+    by_date = {}
+    for row in surgeries:
+        by_date.setdefault(row['date'], []).append(row)
+    for date, rows in by_date.items():
+        op_title(ws, '수술환자 리스트 (일자별 기록용)', len(OP_HEADERS))
+        ws.append([f'* 장소: {mission.country}'])
+        ws.append([f'* 일자: {korean_date(date)}'])
+        ws.append([])
+        op_row(ws, OP_HEADERS, bold=True)
+        for r in rows:
+            op_row(ws, [r['day_seq'], r['reg_no'], r['name'], r['sex'], r['age'],
+                        r['diagnosis'], r['procedure'], r['surgeon'], r['note']])
+        ws.append([])
+        ws.append([])
+
+    ws = wb.create_sheet('수술 전체')
+    headers = ['전체 연번', '일자', '일자별 연번'] + OP_HEADERS[1:]
+    for i, width in enumerate([8, 12, 9] + OP_WIDTHS[1:]):
+        ws.column_dimensions[chr(65 + i)].width = width
+    op_title(ws, '수술환자 리스트', len(headers))
+    ws.append([f'* 장소: {mission.country}'])
+    ws.append([f'* 기간: {korean_date(mission.start_date)} ~ {korean_date(mission.end_date)}'])
+    ws.append([])
+    op_row(ws, headers, bold=True)
+    for r in surgeries:
+        op_row(ws, [r['seq'], str(r['date']), r['day_seq'], r['reg_no'], r['name'], r['sex'], r['age'],
+                    r['diagnosis'], r['procedure'], r['surgeon'], r['note']])
+
+    ws = wb.create_sheet('수술 통계')
+    total = stats['total']
+    ws.append(['수술', total['surgeries'], '드레싱', total['dressings'], '수술 환자', total['patients']])
+    ws.append([])
+    ws.append(['날짜', '수술', '드레싱'])
+    for d in stats['daily']:
+        ws.append([str(d['date']), d['surgeries'], d['dressings']])
+    ws.append([])
+    ws.append(['수술명', '건수'])
+    for p in stats['by_procedure']:
+        ws.append([p['name'], p['count']])
+    ws.append([])
+    ws.append(['집도의', '수술', '드레싱'])
+    for d in stats['by_surgeon']:
+        ws.append([d['name'], d['surgeries'], d['dressings']])
+
+
+class SurgeryListExportView(APIView):
+    """수술 리스트만 엑셀로 (?mission=) - 예전 종이 양식 그대로 '수술 일자별'·'수술 전체'·'수술 통계' 시트"""
+    permission_classes = [IsSuperUser]
+
+    def get(self, request):
+        mission = get_mission_param(request)
+        wb = Workbook()
+        wb.remove(wb.active)
+        add_surgery_sheets(wb, mission, compute_surgery_stats(mission))
+        buffer = BytesIO()
+        wb.save(buffer)
+        return excel_response(
+            buffer.getvalue(), f'mission_{mission.id}_surgery.xlsx', f'{mission.country}_{mission.start_date}_수술리스트.xlsx',
+        )
+
+
 class MissionStockExportView(APIView):
-    """미션 엑셀 (?mission=) - 환자 통계·약 분류별·진료과별·다음 미션 준비표 + 분류별 미션 재고"""
+    """미션 엑셀 (?mission=) - 환자 통계·약 분류별·진료과별·다음 미션 준비표·(수술이 있으면) 수술 시트 + 분류별 미션 재고"""
     permission_classes = [IsSuperUser]
 
     def get(self, request):
@@ -852,6 +1039,9 @@ class MissionStockExportView(APIView):
         add_visit_stats_sheet(wb, compute_visit_stats(mission))
         add_daily_doctor_sheets(wb, compute_daily_stats(mission), compute_doctor_stats(mission))
         add_drug_stats_sheets(wb, compute_drug_stats(mission))
+        surgery_stats = compute_surgery_stats(mission)
+        if surgery_stats['surgeries'] or surgery_stats['total']['dressings']:   # 수술이 없던 미션은 시트를 안 만든다
+            add_surgery_sheets(wb, mission, surgery_stats)
 
         used = dict(
             MissionStock.objects.filter(mission=mission)

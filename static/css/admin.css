@@ -102,6 +102,19 @@
     margin-bottom: 14px;
 }
 
+/* 수술 리스트 표 - 짧은 칸은 내용만큼만(width 1% + 줄바꿈 없음), 남는 폭은 진단명·수술명·비고 */
+.surgery-list .col-fit {
+    width: 1%;
+    white-space: nowrap;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+
+.surgery-list .col-num {
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
 /* 인쇄용 날짜별 전체(요약 + 날짜마다 진료과 표) - 화면에서는 숨김 */
 .daily-print-all {
     display: none;
@@ -679,6 +692,7 @@
     .stats-view-bar,
     .daily-date-select,
     .daily-screen,
+    #surgery-export-btn,
     .mini-tabs,
     .toast,
     .section-hint {
