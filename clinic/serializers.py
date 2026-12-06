@@ -3,8 +3,9 @@ from rest_framework import serializers
 
 from .models import (
     Patient, Visit, VisitDepartment, Department, DrugCategory1, DrugCategory2,
-    Prescription, PrescriptionDrug, MissionStock,
+    Prescription, PrescriptionDrug, MissionStock, SurgeryRecord, SurgeryRecordHistory,
 )
+from .permissions import is_surgeon
 
 
 # =====================================================
@@ -148,6 +149,10 @@ class VisitDepartmentDoneSerializer(serializers.ModelSerializer):
         if is_done and not prescriptions.exists():
             # 처방이 없으면 약국 대기에 안 나타나므로 완료를 막는다 (약이 없으면 '처방약 없이' 처방을 저장)
             raise serializers.ValidationError({'detail': '처방을 하나 이상 저장해야 진료를 완료할 수 있습니다.'})
+        if (is_done and is_surgeon(self.instance.user, self.instance.visit.mission)
+                and not self.instance.surgery_records.exists()):
+            # 수술팀은 수술(또는 드레싱) 기록이 있어야 완료 - 수술 리스트에 빠지는 환자가 없게
+            raise serializers.ValidationError({'detail': '수술 기록을 하나 이상 저장해야 완료할 수 있습니다.'})
         if is_done is False and prescriptions.filter(is_dispensed=True).exists():
             raise serializers.ValidationError({'detail': '약국에서 이미 수령 처리되어 완료를 취소할 수 없습니다.'})
         return attrs
@@ -395,3 +400,89 @@ class PrescriptionDrugUpdateSerializer(serializers.ModelSerializer):
         # serializer.save(skip_recalculate=True)로 넘기면 DRF가 데이터로 취급하므로 직접 호출
         instance.save(skip_recalculate=True)
         return instance
+
+
+# =====================================================
+# 수술팀 - 수술·드레싱 기록
+# =====================================================
+
+def user_label(user):
+    return (user.name or user.username) if user else ''
+
+
+class SurgeryRecordSerializer(serializers.ModelSerializer):
+    """
+    수술팀 기록 작성·수정·조회. 배정(visit_department)은 만들 때만 정하고 바꿀 수 없다.
+    수술 = 수술명 필수 / 드레싱 = 원래 수술(original)을 연결하면 진단명·수술명은 그쪽 것을 보여준다(original_info).
+    집도의를 비워 보내면 배정받은 의사로 채운다.
+    완료 후 수정은 뷰가 사유를 받아 이력(SurgeryRecordHistory)을 남긴다. edit_count = 그 이력 수('수정됨' 표시).
+    """
+    surgeon_name = serializers.SerializerMethodField()
+    edit_count = serializers.SerializerMethodField()
+    visit_date = serializers.DateField(source='visit_department.visit.visit_date', read_only=True)
+    original_info = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SurgeryRecord
+        fields = [
+            'id', 'visit_department', 'visit_date', 'kind', 'diagnosis', 'procedure',
+            'surgeon', 'surgeon_name', 'note', 'original', 'original_info', 'edit_count', 'created_at',
+        ]
+        read_only_fields = ['id', 'created_at']
+
+    def get_surgeon_name(self, obj):
+        return user_label(obj.surgeon)
+
+    def get_edit_count(self, obj):
+        return obj.history.count()
+
+    def get_original_info(self, obj):
+        o = obj.original
+        if o is None:
+            return None
+        return {
+            'id': o.id,
+            'visit_date': o.visit_department.visit.visit_date,
+            'diagnosis': o.diagnosis,
+            'procedure': o.procedure,
+            'surgeon_name': user_label(o.surgeon),
+        }
+
+    def validate(self, attrs):
+        instance = self.instance
+        visit_department = attrs.get('visit_department') or instance.visit_department
+        if instance and 'visit_department' in attrs and attrs['visit_department'].pk != instance.visit_department_id:
+            raise serializers.ValidationError({'detail': '기록의 환자(배정)는 바꿀 수 없습니다.'})
+
+        kind = attrs.get('kind', instance.kind if instance else SurgeryRecord.Kind.SURGERY)
+        procedure = attrs.get('procedure', instance.procedure if instance else '')
+        original = attrs.get('original', instance.original if instance else None)
+
+        if kind == SurgeryRecord.Kind.SURGERY:
+            if not procedure.strip():
+                raise serializers.ValidationError({'detail': '수술명을 입력해주세요.'})
+            attrs['original'] = None    # 수술에는 원래 수술이 없다
+        elif original is not None:
+            visit = visit_department.visit
+            o_visit = original.visit_department.visit
+            if (original.kind != SurgeryRecord.Kind.SURGERY or o_visit.patient_id != visit.patient_id
+                    or o_visit.mission_id != visit.mission_id):
+                raise serializers.ValidationError({'detail': '같은 환자의 이번 미션 수술만 연결할 수 있습니다.'})
+        return attrs
+
+    def create(self, validated_data):
+        if not validated_data.get('surgeon'):
+            validated_data['surgeon'] = validated_data['visit_department'].user
+        return super().create(validated_data)
+
+
+class SurgeryRecordHistorySerializer(serializers.ModelSerializer):
+    """수술 기록 수정 이력 (최신순으로 보여줌)"""
+    edited_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SurgeryRecordHistory
+        fields = ['id', 'changes', 'reason', 'edited_by_name', 'edited_at']
+
+    def get_edited_by_name(self, obj):
+        return user_label(obj.edited_by)

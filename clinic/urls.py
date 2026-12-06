@@ -9,6 +9,7 @@ from .views import (
     DrugCategory1ListView, DrugCategory2ListView, DrugCategoryTreeView,
     MissionStockListView, PharmacyStatsView, PharmacyQueueView, PharmacyDoneView,
     DispenseOptionsView, DispenseView, UndispenseView, PrescriptionDrugUpdateView, PrintClaimView,
+    SurgeryRecordListCreateView, SurgeryRecordDetailView, SurgeryRecordHistoryView, DressingDueView,
 )
 
 
@@ -33,6 +34,10 @@ urlpatterns = [
     path('prescription-drugs/stats/', PharmacyStatsView.as_view(), name='pharmacy-stats'),
     path('prescription-drugs/<int:pk>/', PrescriptionDrugUpdateView.as_view(), name='prescription-drug-update'),
     path('prescription-drugs/<int:pk>/clinical/', PrescriptionDrugClinicalUpdateView.as_view(), name='prescription-drug-clinical-update'),
+    path('surgery-records/', SurgeryRecordListCreateView.as_view(), name='surgery-record-list-create'),
+    path('surgery-records/dressing-due/', DressingDueView.as_view(), name='dressing-due'),
+    path('surgery-records/<int:pk>/', SurgeryRecordDetailView.as_view(), name='surgery-record-detail'),
+    path('surgery-records/<int:pk>/history/', SurgeryRecordHistoryView.as_view(), name='surgery-record-history'),
     path('drugs/', DrugSearchView.as_view(), name='drug-search'),
     path('drugs/categories/', DrugCategoryTreeView.as_view(), name='drug-category-tree'),
     path('mission-stocks/', MissionStockListView.as_view(), name='mission-stock-list'),
