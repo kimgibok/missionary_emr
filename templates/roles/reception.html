@@ -16,7 +16,10 @@
     <main class="page-content">
         <h1>접수팀</h1>
 
-        <button class="btn-primary btn-inline intake-trigger" type="button" id="open-intake-modal-btn">+ 환자 검색 / 신규 등록</button>
+        <div class="intake-trigger-row">
+            <button class="btn-primary btn-inline intake-trigger" type="button" id="open-intake-modal-btn">+ 환자 검색 / 신규 등록</button>
+            <button class="btn-secondary btn-small dressing-due-btn" type="button" id="dressing-due-btn">드레싱 예정 <span class="count-badge" id="dressing-due-count">0명</span></button>
+        </div>
 
         <section class="card">
             <div class="card-head">
@@ -51,6 +54,7 @@
                 </div>
             </div>
 
+            <p class="readonly-notice dressing-notice" id="dressing-notice" hidden>수술 후 드레싱 환자예요. 주호소 [드레싱]을 누르고, 집도의를 미리 체크해 두었어요(바꿀 수 있어요).</p>
             <p class="readonly-notice" id="readonly-notice" hidden>배정된 모든 진료가 완료되어 접수 기록을 수정할 수 없습니다.</p>
 
             <form id="intake-form">
@@ -106,6 +110,7 @@
                     <div>
                         <label class="field-label" for="chief_complaint">주호소 *</label>
                         <input class="field-input" type="text" id="chief_complaint" required>
+                        <button class="btn-secondary btn-small quick-cc-btn" type="button" id="cc-dressing-btn" hidden>드레싱</button>
                     </div>
                     <div>
                         <label class="field-label" for="symptom_duration">발현시기 및 기간</label>
@@ -123,6 +128,7 @@
         <div id="panel-dock"></div>
     </main>
 
+    {% include 'partials/dressing_due_modal.html' %}
     {% include 'partials/modal.html' %}
     {% include 'partials/patient_intake_modal.html' %}
     <div class="toast" id="toast" role="status"></div>

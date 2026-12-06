@@ -23,7 +23,10 @@
         </section>
 
         <section class="card">
-            <h2 class="card-title">환자 검색</h2>
+            <div class="card-head">
+                <h2 class="card-title">환자 검색</h2>
+                <button class="btn-secondary btn-small dressing-due-btn" type="button" id="dressing-due-btn">드레싱 예정 <span class="count-badge" id="dressing-due-count">0명</span></button>
+            </div>
             <div class="search-row">
                 <input class="field-input" type="text" id="search-input" placeholder="이름으로 검색">
                 <button class="btn-primary btn-inline" id="search-btn">검색</button>
@@ -63,6 +66,7 @@
 
         <div id="ticket-result"></div>
     </main>
+    {% include 'partials/dressing_due_modal.html' %}
     {% include 'partials/modal.html' %}
     <div class="toast" id="toast" role="status"></div>
     <script src="{% static_v 'js/api.js' %}"></script>

@@ -2,6 +2,7 @@ const ROLE_NAV_ITEMS = [
     { href: '/info/', label: '안내팀' },
     { href: '/reception/', label: '접수팀' },
     { href: '/clinical/', label: '진료팀' },
+    { href: '/surgery/', label: '수술팀' },
     { href: '/pharmacy/', label: '약국팀' },
     { href: '/manage/', label: '관리자' },
 ];

@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>진료팀 · 의료선교 EMR</title>
+    <title>{% if page == 'surgery' %}수술팀{% else %}진료팀{% endif %} · 의료선교 EMR</title>
     <link rel="stylesheet" href="{% static_v 'css/base.css' %}">
     <link rel="stylesheet" href="{% static_v 'css/nav.css' %}">
     <link rel="stylesheet" href="{% static_v 'css/page.css' %}">
@@ -12,17 +12,17 @@
     <link rel="stylesheet" href="{% static_v 'css/reception.css' %}">
     <link rel="stylesheet" href="{% static_v 'css/clinical.css' %}">
 </head>
-<body>
+<body data-page="{{ page|default:'clinical' }}">
     {% include 'partials/nav.html' %}
     <main class="page-content">
-        <h1>진료팀</h1>
+        <h1>{% if page == 'surgery' %}수술팀{% else %}진료팀{% endif %}</h1>
 
         <section class="card">
             <div class="card-head">
                 <h2 class="card-title">진료 대기</h2>
                 <span class="count-badge" id="assign-count">0명</span>
             </div>
-            <p class="section-hint">나에게 배정된 오늘 환자가 등록번호 순으로 보입니다.</p>
+            <p class="section-hint">{% if page == 'surgery' %}나에게 배정된 오늘 환자입니다. 드레싱 환자(전날까지 수술한 환자)가 맨 위, 그다음 등록번호 순.{% else %}나에게 배정된 오늘 환자가 등록번호 순으로 보입니다.{% endif %}</p>
             <div id="assign-list" class="queue-list"></div>
         </section>
 
@@ -52,7 +52,7 @@
             </div>
 
             <div id="cl-other-assignments" class="other-assignments"></div>
-            <p class="readonly-notice" id="cl-readonly-notice" hidden>진료가 완료된 환자입니다. 수정하려면 맨 아래 [완료 취소]를 눌러주세요.</p>
+            <p class="readonly-notice" id="cl-readonly-notice" hidden>진료가 완료된 환자입니다. 수정하려면 맨 아래 [완료 취소]를 눌러주세요.{% if page == 'surgery' %} 수술 기록은 [수정]에서 사유를 적고 바로 고칠 수 있어요.{% endif %}</p>
 
             <h3 class="form-section-title">활력징후 / 병력</h3>
             <form id="cl-vitals-form">
@@ -116,6 +116,14 @@
                 <button class="btn-secondary" type="submit" id="cl-vitals-submit">정보 수정 저장</button>
             </form>
 
+            {% if page == 'surgery' %}
+            <div class="section-head-row">
+                <h3 class="form-section-title">수술 기록 <span class="section-head-sub">수술 리스트에 들어갑니다 · 완료하려면 1건 이상</span></h3>
+                <button class="btn-secondary btn-small" type="button" id="sg-new-btn">+ 기록 추가</button>
+            </div>
+            <div id="sg-records" class="prescription-list"></div>
+            {% endif %}
+
             <div id="cl-others-rx-section" hidden>
                 <div class="section-head-row">
                     <h3 class="form-section-title">다른 의사 처방 <span class="section-head-sub">진료 완료분 · 중복 처방 확인용</span></h3>
@@ -124,10 +132,24 @@
                 <div id="cl-others-rx" class="prescription-list"></div>
             </div>
 
-            <h3 class="form-section-title">작성된 처방</h3>
+            <div class="section-head-row">
+                <h3 class="form-section-title">처방</h3>
+                <button class="btn-secondary btn-small" type="button" id="cl-new-rx-btn">+ 처방 작성</button>
+            </div>
             <div id="cl-prescriptions" class="prescription-list"></div>
-            <div id="cl-new-rx">
-            <h3 class="form-section-title">새 처방 작성</h3>
+            <div class="intake-actions clinical-footer-actions">
+                <button class="btn-secondary" type="button" id="cl-transfer-btn">다른 의사에게 추가 배정</button>
+                <button class="btn-primary" type="button" id="cl-complete-btn">진료 완료</button>
+                <button class="btn-secondary" type="button" id="cl-uncomplete-btn" hidden>완료 취소</button>
+            </div>
+        </section>
+        <div id="panel-dock"></div>
+    </main>
+
+    <!-- 새 처방 작성 (패널에는 저장된 처방만 보이고, [+ 처방 작성]으로 연다) -->
+    <div class="modal-overlay" id="rx-modal-overlay">
+        <div class="modal-box is-wide">
+            <h3 class="modal-title">새 처방 작성</h3>
             <div class="field-grid-2">
                 <div>
                     <label class="field-label" for="rx-department">진료과 *</label>
@@ -156,18 +178,49 @@
             <div id="rx-cart" class="rx-cart"></div>
 
             <p class="error-message" id="rx-error"></p>
-            <button class="btn-primary" type="button" id="rx-save-btn">처방 저장</button>
+            <div class="modal-actions">
+                <button class="btn-secondary" type="button" id="rx-modal-close">닫기</button>
+                <button class="btn-primary" type="button" id="rx-save-btn">처방 저장</button>
             </div>
-
-            <div class="intake-actions clinical-footer-actions">
-                <button class="btn-secondary" type="button" id="cl-transfer-btn">다른 의사에게 추가 배정</button>
-                <button class="btn-primary" type="button" id="cl-complete-btn">진료 완료</button>
-                <button class="btn-secondary" type="button" id="cl-uncomplete-btn" hidden>완료 취소</button>
+        </div>
+    </div>
+    {% if page == 'surgery' %}
+    <!-- 새 수술·드레싱 기록 ([+ 기록 추가]로 연다) -->
+    <div class="modal-overlay" id="sg-modal-overlay">
+        <div class="modal-box wide" id="sg-new">
+            <h3 class="modal-title">수술 기록 추가</h3>
+            <div class="toggle-row" role="radiogroup" aria-label="구분">
+                <label class="toggle"><input type="radio" name="sg-kind" value="surgery" checked><span>수술</span></label>
+                <label class="toggle"><input type="radio" name="sg-kind" value="dressing"><span>드레싱</span></label>
             </div>
-        </section>
-        <div id="panel-dock"></div>
-    </main>
-
+            <div id="sg-surgery-fields">
+                <div class="form-grid">
+                    <div>
+                        <label class="field-label" for="sg-diagnosis">진단명</label>
+                        <input class="field-input" type="text" id="sg-diagnosis" maxlength="200" placeholder="예: Lt arm mass">
+                    </div>
+                    <div>
+                        <label class="field-label" for="sg-procedure">수술명 *</label>
+                        <input class="field-input" type="text" id="sg-procedure" maxlength="200" placeholder="예: mass removal">
+                    </div>
+                </div>
+                <label class="field-label" for="sg-surgeon">집도의</label>
+                <select class="field-input" id="sg-surgeon"></select>
+            </div>
+            <div id="sg-dressing-fields" hidden>
+                <label class="field-label" for="sg-original">원래 수술</label>
+                <select class="field-input" id="sg-original"></select>
+            </div>
+            <label class="field-label" for="sg-note">비고</label>
+            <input class="field-input" type="text" id="sg-note" maxlength="300">
+            <p class="error-message" id="sg-error"></p>
+            <div class="modal-actions">
+                <button class="btn-secondary" type="button" id="sg-modal-close">닫기</button>
+                <button class="btn-primary" type="button" id="sg-save-btn">기록 저장</button>
+            </div>
+        </div>
+    </div>
+    {% endif %}
     {% include 'partials/modal.html' %}
     <div class="toast" id="toast" role="status"></div>
 
@@ -176,5 +229,6 @@
     <script src="{% static_v 'js/nav.js' %}"></script>
     <script src="{% static_v 'js/modal.js' %}"></script>
     <script src="{% static_v 'js/clinical.js' %}"></script>
+    {% if page == 'surgery' %}<script src="{% static_v 'js/surgery.js' %}"></script>{% endif %}
 </body>
 </html>

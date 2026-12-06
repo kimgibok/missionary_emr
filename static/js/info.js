@@ -1,5 +1,5 @@
 // =====================================================
-// 안내팀 페이지 - 의사별 대기 인원 + 환자 검색·신규 등록·방문 등록(patient-intake.js)
+// 안내팀 페이지 - 드레싱 예정 + 의사별 대기 인원 + 환자 검색·신규 등록·방문 등록(patient-intake.js)
 // escapeHtml, doctorLabel, byId는 common.js
 // =====================================================
 
@@ -24,7 +24,10 @@ async function loadWaitCounts() {
     }
 }
 
-initPatientIntake({
+const REFRESH_MS = 10000;
+let dressingDue = null;     // 아래 initDressingDue (등록하면 목록에서 빠지게 다시 불러온다)
+
+const intake = initPatientIntake({
     onVisitCreated: (visit) => {
         byId('ticket-result').innerHTML = `
             <div class="ticket">
@@ -33,7 +36,17 @@ initPatientIntake({
             </div>
         `;
         loadWaitCounts();
+        dressingDue.load();
     },
 });
+dressingDue = initDressingDue({ intake });
 
-loadWaitCounts();
+function refreshInfo() {
+    if (document.hidden) return;
+    loadWaitCounts();
+    dressingDue.load();
+}
+
+document.addEventListener('visibilitychange', refreshInfo);
+setInterval(refreshInfo, REFRESH_MS);
+refreshInfo();

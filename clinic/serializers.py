@@ -84,19 +84,25 @@ class VisitAssignmentSerializer(serializers.ModelSerializer):
 
 
 class VisitIntakeListSerializer(VisitListSerializer):
-    """접수팀 리스트용 - 배정된 의사 요약 포함"""
+    """접수팀 리스트용 - 배정된 의사 요약 + 수술 후 드레싱 표시(post_op, 뷰의 annotate 값)"""
     assignments = VisitAssignmentSerializer(source='visit_departments', many=True, read_only=True)
+    post_op = serializers.BooleanField(read_only=True, default=False)
 
     class Meta(VisitListSerializer.Meta):
-        fields = VisitListSerializer.Meta.fields + ['assignments']
+        fields = VisitListSerializer.Meta.fields + ['assignments', 'post_op']
 
 
 class VisitIntakeDetailSerializer(VisitDetailSerializer):
-    """접수 기록 열람용 - vitals/병력 전체 + 배정된 의사 요약"""
+    """
+    접수 기록 열람용 - vitals/병력 전체 + 배정된 의사 요약.
+    post_op·post_op_surgeon(최근 수술 집도의 id)은 접수 화면 조회(VisitVitalsUpdateView)의 annotate 값 - 다른 곳에선 기본값
+    """
     assignments = VisitAssignmentSerializer(source='visit_departments', many=True, read_only=True)
+    post_op = serializers.BooleanField(read_only=True, default=False)
+    post_op_surgeon = serializers.IntegerField(read_only=True, default=None)
 
     class Meta(VisitDetailSerializer.Meta):
-        fields = VisitDetailSerializer.Meta.fields + ['assignments']
+        fields = VisitDetailSerializer.Meta.fields + ['assignments', 'post_op', 'post_op_surgeon']
 
 
 # =====================================================
@@ -118,12 +124,13 @@ class VisitDepartmentCreateSerializer(serializers.ModelSerializer):
 
 
 class VisitDepartmentListSerializer(serializers.ModelSerializer):
-    """진료팀 - 내 배정 목록"""
+    """진료팀·수술팀 - 내 배정 목록. post_op은 뷰의 annotate 값 (이번 미션에서 전날까지 수술한 환자)"""
     visit = VisitListSerializer(read_only=True)
+    post_op = serializers.BooleanField(read_only=True, default=False)
 
     class Meta:
         model = VisitDepartment
-        fields = ['id', 'visit', 'assigned_at', 'is_done', 'done_at']
+        fields = ['id', 'visit', 'assigned_at', 'is_done', 'done_at', 'post_op']
 
 
 class VisitDepartmentDetailSerializer(serializers.ModelSerializer):

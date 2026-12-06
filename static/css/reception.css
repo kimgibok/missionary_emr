@@ -117,6 +117,12 @@
     color: var(--color-accent);
 }
 
+/* 수술 후 다시 온 환자(드레싱) · 의사 목록의 수술팀 표시 */
+.doctor-tag.dressing-tag {
+    background: rgba(178, 58, 46, 0.10);
+    color: var(--color-danger);
+}
+
 /* ---------- 접수 카드 상단 ---------- */
 .intake-header {
     display: flex;
@@ -185,6 +191,19 @@
     border-radius: 12px;
     font-size: 13px;
     color: var(--color-text-muted);
+}
+
+/* 수술 후 드레싱 환자 안내 (접수) */
+.readonly-notice.dressing-notice {
+    background: rgba(178, 58, 46, 0.06);
+    border-color: rgba(178, 58, 46, 0.25);
+    color: var(--color-danger);
+}
+
+/* 주호소 빠른 입력 버튼 (드레싱) */
+.quick-cc-btn {
+    flex: none;
+    margin-top: 6px;
 }
 
 /* ---------- 폼 ---------- */

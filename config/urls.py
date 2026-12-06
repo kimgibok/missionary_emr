@@ -30,6 +30,8 @@ urlpatterns = [
     path('info/', TemplateView.as_view(template_name='roles/info.html'), name='info-page'),
     path('reception/', TemplateView.as_view(template_name='roles/reception.html'), name='reception-page'),
     path('clinical/', TemplateView.as_view(template_name='roles/clinical.html'), name='clinical-page'),
+    # 수술팀은 진료 화면을 같이 쓰고 수술 기록 카드만 더한다 (템플릿의 page == 'surgery')
+    path('surgery/', TemplateView.as_view(template_name='roles/clinical.html', extra_context={'page': 'surgery'}), name='surgery-page'),
     path('pharmacy/', TemplateView.as_view(template_name='roles/pharmacy.html'), name='pharmacy-page'),
     path('manage/', TemplateView.as_view(template_name='roles/admin.html'), name='admin-page'),
 ]
