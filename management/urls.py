@@ -5,6 +5,7 @@ from .views import (
     DrugCategory1ViewSet, DrugCategory2ViewSet, DrugViewSet, DrugBatchViewSet, MissionStockViewSet,
     MissionListView, VisitStatsView, DrugStatsView, MissionStockExportView, StockAdjustmentListView, SiteConfigView,
     DrugInfoStatusView, DrugInfoSearchView, DrugInfoMatchView, DrugInfoDetailView,
+    SurgeryStatsView, SurgeryListExportView,
 )
 
 router = DefaultRouter()
@@ -19,6 +20,8 @@ urlpatterns = [
     path('missions/', MissionListView.as_view(), name='mission-list'),
     path('visits/stats/', VisitStatsView.as_view(), name='visit-stats'),
     path('drug-stats/', DrugStatsView.as_view(), name='drug-stats'),
+    path('surgery-stats/', SurgeryStatsView.as_view(), name='surgery-stats'),
+    path('surgery-stats/export/', SurgeryListExportView.as_view(), name='surgery-list-export'),
     path('mission-stocks/export/', MissionStockExportView.as_view(), name='mission-stock-export'),
     path('stock-adjustments/', StockAdjustmentListView.as_view(), name='stock-adjustment-list'),
     path('site-config/', SiteConfigView.as_view(), name='site-config'),

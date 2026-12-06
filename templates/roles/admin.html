@@ -50,6 +50,7 @@
                     <option value="patients">환자 (진료과별)</option>
                     <option value="daily">날짜별</option>
                     <option value="doctors">의사별</option>
+                    <option value="surgery">수술</option>
                     <option value="drugs">약 사용</option>
                     <option value="prep">다음 미션 준비</option>
                 </select>
@@ -89,8 +90,48 @@
                         <h2 class="card-title">의사별 진료 수</h2>
                     </div>
                     <p class="section-hint">진료 완료된 처방 기준입니다. 의사를 누르면 그 의사가 처방한 진료과별 환자 수가 보입니다.
-                        두 의사가 본 환자는 각 의사에게 1명씩 셉니다.</p>
+                        두 의사가 본 환자는 각 의사에게 1명씩 셉니다. 수술팀은 집도의로 적힌 수술·드레싱 건수도 같이 보입니다.</p>
                     <div id="doctor-stats"></div>
+                </section>
+            </div>
+
+            <div class="stats-panel" data-stats-panel="surgery" hidden>
+                <div class="stats-summary" id="surgery-summary"></div>
+                <section class="card">
+                    <div class="card-head">
+                        <h2 class="card-title">수술 리스트</h2>
+                        <div class="card-head-side">
+                            <select class="field-input daily-date-select" id="surgery-date" aria-label="날짜 고르기"></select>
+                            <button class="btn-secondary btn-small" type="button" id="surgery-export-btn">수술 리스트 엑셀</button>
+                        </div>
+                    </div>
+                    <p class="section-hint">예전 종이 양식(OP list)과 같은 칸입니다. 드레싱은 리스트에 넣지 않고 아래 날짜별 표에 건수만 셉니다.
+                        엑셀은 일자별·전체 시트로 받아요(미션 [엑셀 다운로드]에도 들어 있습니다).</p>
+                    <!-- 화면: 고른 날짜(또는 전체) / 인쇄: 전체 -->
+                    <div class="table-scroll daily-screen" id="surgery-list-table"></div>
+                    <div class="table-scroll daily-print-all" id="surgery-list-print"></div>
+                </section>
+
+                <section class="card">
+                    <div class="card-head">
+                        <h2 class="card-title">날짜별 수술 · 드레싱</h2>
+                    </div>
+                    <div class="table-scroll" id="surgery-daily-table"></div>
+                </section>
+
+                <section class="card">
+                    <div class="card-head">
+                        <h2 class="card-title">수술명별</h2>
+                    </div>
+                    <p class="section-hint">대소문자·앞뒤 띄어쓰기는 같은 수술명으로 셉니다.</p>
+                    <div id="surgery-procedure-table"></div>
+                </section>
+
+                <section class="card">
+                    <div class="card-head">
+                        <h2 class="card-title">집도의별</h2>
+                    </div>
+                    <div id="surgery-surgeon-table"></div>
                 </section>
             </div>
 
