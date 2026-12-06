@@ -62,7 +62,7 @@ missionary_emr/
 │   └─ partials/            nav.html, modal.html, patient_intake_modal.html
 ├─ static/
 │   ├─ css/                 base.css(토큰·공통 컴포넌트), login, nav, page, modal, info, reception, clinical, pharmacy(조제지 인쇄 포함), admin
-│   ├─ js/                  api.js(apiFetch·apiDownload·apiUpload·clearAuth), common.js(escapeHtml·showToast·patientMeta·doctorLabel·byId·todayStr·dateTimeLabel·expiryText),
+│   ├─ js/                  api.js(apiFetch·apiDownload·apiUpload·clearAuth), common.js(escapeHtml·showToast·patientMeta·doctorLabel·byId·todayStr·dateTimeLabel·expiryText·폼 도우미·statTileHtml·openPatientEditModal),
 │   │                       nav.js, modal.js, login.js, select_mission.js,
 │   │                       patient-intake.js, info.js, reception.js, clinical.js, pharmacy.js, admin.js
 │   └─ fonts/               Pretendard-{Regular,Medium,SemiBold,Bold}.woff2
@@ -196,7 +196,8 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
   401이면 `goLoginExpired()`가 로그인 화면으로 보내고, 로그인 화면이 "로그인이 만료되었습니다"를 크게 보여준다(sessionStorage `auth_expired`).
 - 요약 숫자 칸(`.stats-summary` / `.stat-tile`)과 통계 표(`.stats-table`, 숫자 칸 `.stats-qty`, 열이 많으면 `.table-scroll`로 감싸 폰에서 가로 스크롤)는 `base.css` 공용이다.
 - 사람이 입력한 문자열을 `innerHTML`에 넣을 때는 `escapeHtml()`을 거친다.
-- 여러 페이지가 쓰는 화면 도우미(`escapeHtml`, `showToast`, `patientMeta`, `doctorLabel`, `byId`, `todayStr`, `dateTimeLabel`, `PLACEHOLDER_EXPIRY`·`expiryText` - 임시 유통기한 2099-12-31을 '미확인'으로)는 `common.js`에만 둔다. 페이지 js에 다시 정의하지 않는다 — 일반 `<script>`끼리는 `const`·`let` 이름을 공유해서, `const byId`가 두 번 있으면 페이지 전체가 멈춘다.
+- 여러 페이지가 쓰는 화면 도우미(`escapeHtml`, `showToast`, `patientMeta`, `doctorLabel`, `byId`, `todayStr`, `dateTimeLabel`, `PLACEHOLDER_EXPIRY`·`expiryText` - 임시 유통기한 2099-12-31을 '미확인'으로,
+  폼 도우미 `setVal`·`setChk`·`getChk`·`getText`·`getNum`(접수·진료), 요약 칸 `statTileHtml`(관리자·약국), 환자정보 수정 모달 `openPatientEditModal(patient, {note, onSaved, onBusy})`(접수·진료))는 `common.js`에만 둔다. 페이지 js에 다시 정의하지 않는다 — 일반 `<script>`끼리는 `const`·`let` 이름을 공유해서, `const byId`가 두 번 있으면 페이지 전체가 멈춘다.
 - 탭(`.tab-bar` / `.tab-button` / `.active`, 애플 세그먼트 모양)은 `base.css` 공용이다(약국·관리자). 페이지 js에서 탭 버튼을 찾을 때는 `#main-tabs` 안에서만 찾는다(기간 선택처럼 같은 모양의 다른 버튼과 섞이지 않게).
 - 디자인 토큰(색·반경·그림자)은 `base.css`의 `:root` 변수만 쓴다. 공통 컴포넌트(`.card`, `.field-input`, `.btn-primary`, `.toggle`, `.queue-item` 등)는 `base.css` 또는 공용 css에서 재사용하고 페이지마다 복제하지 않는다.
 - 디자인 톤: **애플 스타일** — 여백 넉넉, 은은한 그림자, 둥근 모서리, 깔끔한 타이포. 등록번호만 점선 테두리 + `tabular-nums`로 "번호표" 느낌을 낸다. 못생기게 만들지 않는다.
@@ -241,18 +242,21 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 
 ## 10. 앞으로 할 일
 
-**다음 세션 시작할 때 (2026-11-26에 멈춘 곳)**
-- 상태: PR #22~#27 전부 머지, `main`이 최신(커밋 안 한 변경 없음). 원격 브랜치는 정리하지 않고 남겨 둔다(사용자 결정).
-- 실제 DB(`db/emr.db`, 테스트용): 약품 77종, 창고 배치 86개(그중 **66개가 임시 유통기한 2099-12-31**), 미션 1 캄보디아 미션 재고는 테스트용 몇 개, 미션 2 마다가스카르는 배분 0.
-- 2026-11-26에 한 것: 창고 재고 표에서 유통기한 바로 고치기, 관리자 [성분 보기]·약국 조제 패널 성분 표시, 임시 유통기한 '미확인' 표시(PR #26) /
-  진료팀 처방 약 검색에서 정산·소진된 약 빼기, 약 단위로 합치기, 분류→세부 분류 좁히기, 관리자 약품 탭 필터도 같은 방식(PR #27) / 코푸정 분류를 DB에서 진해거담제로 고침.
+**다음 세션 시작할 때 (2026-12-06에 멈춘 곳)**
+- 상태: PR #22~#32 머지. 12-06에 겹치는 코드 정리(`refactor/shared-helpers`) - 아래 PR이 머지됐는지 먼저 본다. 원격 브랜치는 정리하지 않고 남겨 둔다(사용자 결정).
+- 실제 DB(`db/emr.db`, 테스트용): 약품 77종, 창고 배치 86개(임시 유통기한 2099-12-31 65개 안팎), 식약처 인증키는 `config/local_settings.py`(git 제외, 대화에 적지 않는다).
+- 11-28에 한 것: 처방 저장 시 서버 확인(#29), 통계 드롭다운·날짜별 진료과·의사별·PDF(#30), 약 엑셀 내려받기·올리기(#31), 식약처 약 정보 찾기·한꺼번에 찾기·엑셀 자동 채우기(#32).
+  12-06: 접수·진료 폼 도우미와 환자정보 수정 모달, 관리자·약국 요약 칸을 `common.js`로, 엑셀 시트 글자·엑셀 응답을 한 곳으로.
 - **바로 할 일 (고르기)**
-  1. **품절 대체약 안내** - 결정은 (c)(아래 '아이디어' 항목). 시작하기 전에 사용자에게 의사·약사가 정한 대체 기준(함량이 달라도 후보로 볼지, 복합제는 어떻게 할지)을 묻고, 화면 흐름과 DB 영향(대체 묶음 모델이 생김 → 마이그레이션)을 정리해 확인받는다.
-  2. **임시 유통기한 66개 채우기** - 기능은 완성. 사용자가 약 상자를 볼 수 있을 때 [창고 재고] → '유통기한 미확인만' → 칸을 눌러 입력(데이터 작업, 코드 없음).
+  1. **품절 대체약 안내** - 결정은 (c)(아래 '아이디어' 항목). 선생님께 기준(함량·제형·서방정·복합제·보여줄 곳)을 여쭤본 답이 있어야 시작한다.
+     이제 `Drug.ingredient_codes`(식약처 주성분 코드)로 같은 성분을 정확히 찾을 수 있다 → 먼저 [식약처에서 한꺼번에 찾기]로 약을 연결해 두면 좋다.
+  2. **약 데이터 다듬기**(데이터 작업, 코드 없음) - [식약처에서 한꺼번에 찾기]에서 후보 여러 개(18)를 고르고, 못 찾은 8개는 [약 정보 찾기]로,
+     복합제 성분 분량·긴 용법 줄이기, 임시 유통기한은 [엑셀 내려받기] → 채우기 → [엑셀 올리기]로.
   3. **현장 배포 준비** - `config/local_settings.py`(`DEBUG = False`, 새 `SECRET_KEY`, `ALLOWED_HOSTS`), 조제지 영수증 프린터 실기기 확인.
-  4. **운영 시작 전 DB 새로 시작** - 테스트가 다 끝난 뒤(아래 '다음 작업' 참고).
+  4. Django admin 재고 잠금 결정(아래 '보류 중인 개선').
+  5. **운영 시작 전 DB 새로 시작** - 테스트가 다 끝난 뒤(아래 '다음 작업' 참고).
 
-**관리자 요청 (2026-11-28, 순서대로)**
+**관리자 요청 (2026-11-28) - 전부 완료 (PR #30·#31·#32)**
 1. 통계 PDF + 날짜별(날짜별 진료과)·의사별 통계 + 통계 종류 드롭다운 → `feature/admin-stats-tabs`
 2. 약 엑셀 import·export를 관리자 화면에서(비개발자용) → `feature/drug-excel-io`. [약품] 탭 [엑셀 내려받기] / [엑셀 올리기](미리보기 → 가져오기).
    표준 양식 = '사용법' 시트 + **분류 = 시트**('약속처방 - OS'처럼 ' - '가 있는 분류는 '약속처방' 한 시트로 묶고 그 시트에만 맨 앞 '분류' 열).
