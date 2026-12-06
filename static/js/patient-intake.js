@@ -61,6 +61,15 @@ function initPatientIntake({ onVisitCreated }) {
                             registerVisit(Number(btn.dataset.patientId), document.getElementById('modal-weight-input').value);
                         },
                     });
+                    // 체중 칸에 바로 입력하고 Enter로 등록
+                    const weightInput = document.getElementById('modal-weight-input');
+                    weightInput.focus();
+                    weightInput.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
+                            document.getElementById('modal-confirm').click();
+                        }
+                    });
                 });
             });
         } catch (err) {

@@ -987,14 +987,6 @@ byId('stock-refresh-btn').addEventListener('click', () => {
 
 let statsPeriod = 'day';        // 'day' | 'mission'
 
-function statTileHtml(label, value, unit) {
-    return `
-        <div class="stat-tile">
-            <span class="stat-tile-label">${label}</span>
-            <span class="stat-tile-value">${value}<small>${unit}</small></span>
-        </div>`;
-}
-
 function runwayRowHtml(r) {
     const tag = r.runs_out ? '<span class="doctor-tag unassigned">미션 중 소진</span>' : '';
     return `

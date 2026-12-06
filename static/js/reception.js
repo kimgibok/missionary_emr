@@ -168,15 +168,7 @@ Object.entries(MAX_LENGTHS).forEach(([id, length]) => {
     byId(id).maxLength = length;
 });
 
-// ----- 폼 값 읽고 쓰기 -----
-function setVal(id, value) { byId(id).value = value ?? ''; }
-function setChk(id, value) { byId(id).checked = Boolean(value); }
-function getChk(id) { return byId(id).checked; }
-function getText(id) { return byId(id).value.trim(); }
-function getNum(id, parse) {
-    const raw = byId(id).value.trim();
-    return raw === '' ? null : parse(raw);
-}
+// 폼 값 읽고 쓰기(setVal·setChk·getChk·getText·getNum)와 환자정보 수정 모달은 common.js에 있다
 
 function doctorName(id) {
     const d = doctors.find((x) => x.doctor_id === id);
@@ -536,77 +528,21 @@ byId('intake-form').addEventListener('submit', async (e) => {
 });
 
 // ----- 환자 정보 수정 -----
-function openPatientEditModal() {
+byId('edit-patient-btn').addEventListener('click', () => {
     if (!currentVisit || readOnly) return;
-    const p = currentVisit.patient;
-
-    openModal({
-        title: '환자 정보 수정',
-        bodyHtml: `
-            <p class="modal-note">안내팀이 입력한 정보를 수정합니다. 저장하면 바로 반영돼요.</p>
-            <label class="field-label" for="pe-name-kr">이름(한글)</label>
-            <input class="field-input" type="text" id="pe-name-kr" maxlength="50" value="${escapeHtml(p.name_kr)}">
-            <label class="field-label" for="pe-name-local">이름(현지어)</label>
-            <input class="field-input" type="text" id="pe-name-local" maxlength="100" value="${escapeHtml(p.name_local)}">
-            <label class="field-label" for="pe-sex">성별</label>
-            <select class="field-input" id="pe-sex">
-                <option value="M"${p.sex === 'M' ? ' selected' : ''}>남</option>
-                <option value="F"${p.sex === 'F' ? ' selected' : ''}>여</option>
-            </select>
-            <label class="field-label" for="pe-birth-year">출생연도</label>
-            <input class="field-input" type="number" id="pe-birth-year" inputmode="numeric" value="${p.birth_year}">
-            <p class="error-message" id="pe-error"></p>`,
-        confirmLabel: '수정하기',
-        onConfirm: () => { savePatientEdit(); return false; },
+    // 환자정보 수정 모달은 common.js 공용 - 저장 뒤 이 화면의 머리말·목록만 다시 그린다
+    openPatientEditModal(currentVisit.patient, {
+        note: '안내팀이 입력한 정보를 수정합니다. 저장하면 바로 반영돼요.',
+        onBusy: (busy) => { isBusy = busy; },
+        onSaved: (updated) => {
+            if (!currentVisit) return;
+            currentVisit.patient = updated;
+            fillPatientHeader(currentVisit);
+            updatePregVisibility();
+            refreshAll(true);
+        },
     });
-}
-
-async function savePatientEdit() {
-    if (isBusy || !currentVisit) return;
-
-    const errorEl = byId('pe-error');
-    errorEl.textContent = '';
-
-    const nameKr = byId('pe-name-kr').value.trim();
-    const birthYear = parseInt(byId('pe-birth-year').value, 10);
-    if (!nameKr) {
-        errorEl.textContent = '이름(한글)을 입력해주세요.';
-        return;
-    }
-    if (!birthYear || birthYear < 1900 || birthYear > new Date().getFullYear()) {
-        errorEl.textContent = '출생연도를 확인해주세요.';
-        return;
-    }
-
-    const patientId = currentVisit.patient.id;
-    let updated = null;
-    isBusy = true;
-    try {
-        updated = await apiFetch(`/patients/${patientId}/`, {
-            method: 'PATCH',
-            body: JSON.stringify({
-                name_kr: nameKr,
-                name_local: byId('pe-name-local').value.trim(),
-                sex: byId('pe-sex').value,
-                birth_year: birthYear,
-            }),
-        });
-    } catch (err) {
-        errorEl.textContent = err.message;
-    } finally {
-        isBusy = false;
-    }
-
-    if (!updated || !currentVisit) return;
-    currentVisit.patient = updated;
-    closeModal();
-    fillPatientHeader(currentVisit);
-    updatePregVisibility();
-    showToast('환자 정보를 수정했습니다.');
-    refreshAll(true);
-}
-
-byId('edit-patient-btn').addEventListener('click', openPatientEditModal);
+});
 
 const intakeModalOverlay = byId('intake-modal-overlay');
 

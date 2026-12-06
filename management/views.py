@@ -17,7 +17,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from clinic.drug_excel import DrugImporter, export_workbook
+from clinic.drug_excel import INVALID_SHEET_CHARS, DrugImporter, export_workbook
 from clinic.middleware import get_site_time_zone
 from clinic.models import (
     Drug, DrugCategory1, DrugCategory2, DrugBatch, Mission, MissionMembership, MissionStock,
@@ -87,6 +87,13 @@ def settle_stock(stock, donated):
     returned = stock.remaining_qty - donated
     return_to_warehouse(stock.drugbatch_id, returned)
     return returned
+
+
+def excel_response(content, ascii_name, filename):
+    """엑셀 파일 응답 - 한글 파일명은 filename*(RFC 5987)로, 옛 브라우저용 filename은 영문으로 (화면은 apiDownload가 받는다)"""
+    response = HttpResponse(content, content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response['Content-Disposition'] = f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(filename)}'
+    return response
 
 
 class ProtectedDeleteMixin:
@@ -159,15 +166,8 @@ class DrugViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
     @action(detail=False, methods=['get'], url_path='export')
     def export_excel(self, request):
         """약품 + 창고 배치 → 표준 양식 엑셀 (다시 고쳐서 [엑셀 올리기]로 올릴 수 있다)"""
-        filename = f'약품_창고재고_{timezone.localdate()}.xlsx'
-        response = HttpResponse(
-            export_workbook(),
-            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        )
-        response['Content-Disposition'] = (
-            f'attachment; filename="drugs_{timezone.localdate()}.xlsx"; filename*=UTF-8\'\'{quote(filename)}'
-        )
-        return response
+        today = timezone.localdate()
+        return excel_response(export_workbook(), f'drugs_{today}.xlsx', f'약품_창고재고_{today}.xlsx')
 
     @action(detail=False, methods=['post'], url_path='import')
     def import_excel(self, request):
@@ -755,7 +755,6 @@ class DrugStatsView(APIView):
 # =====================================================
 
 SEX_LABEL = {'M': '남', 'F': '여'}
-INVALID_SHEET_CHARS = re.compile(r'[\\/?*\[\]:]')   # 엑셀 시트 이름에 못 쓰는 글자
 
 
 def add_visit_stats_sheet(wb, stats):
@@ -890,13 +889,6 @@ class MissionStockExportView(APIView):
 
         buffer = BytesIO()
         wb.save(buffer)
-        filename = f'{mission.country}_{mission.start_date}_미션통계.xlsx'
-        response = HttpResponse(
-            buffer.getvalue(),
-            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        return excel_response(
+            buffer.getvalue(), f'mission_{mission.id}_stats.xlsx', f'{mission.country}_{mission.start_date}_미션통계.xlsx',
         )
-        # 한글 파일명은 filename*(RFC 5987)로, 옛 브라우저용 filename은 영문으로
-        response['Content-Disposition'] = (
-            f'attachment; filename="mission_{mission.id}_stats.xlsx"; filename*=UTF-8\'\'{quote(filename)}'
-        )
-        return response

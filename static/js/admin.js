@@ -116,14 +116,6 @@ let statsData = null;           // { visit, drug } - 고른 미션의 통계 (�
 let statsRequestSeq = 0;        // 미션을 빨리 바꿀 때 늦게 온 예전 응답을 버리기 위한 번호
 let categoryLevel = 'cat1';     // 분류별 사용량: 'cat1'(분류) | 'cat2'(세부 분류)
 
-function statTileHtml(label, value, unit) {
-    return `
-        <div class="stat-tile">
-            <span class="stat-tile-label">${label}</span>
-            <span class="stat-tile-value">${value}<small>${unit}</small></span>
-        </div>`;
-}
-
 function emptyRowHtml(text) {
     return `<p class="empty-text">${text}</p>`;
 }
