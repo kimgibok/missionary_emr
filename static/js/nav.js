@@ -25,6 +25,15 @@ function renderNav() {
     document.getElementById('nav-account-name').textContent = name;
     document.getElementById('nav-account-initial').textContent = name.trim().charAt(0) || '나';
 
+    // 지금 미션 + [미션 바꾸기] (진행 중인 미션이 2개 이상이거나 관리자일 때)
+    const missionLabel = localStorage.getItem('mission_label') || '';
+    const missionEl = document.getElementById('nav-account-mission');
+    missionEl.textContent = missionLabel;
+    missionEl.hidden = !missionLabel;
+    document.getElementById('nav-account-name').classList.toggle('has-mission', Boolean(missionLabel));
+    document.getElementById('nav-mission-btn').hidden =
+        !isSuperuser && Number(localStorage.getItem('mission_count') || 0) < 2;
+
     if (!isSuperuser && !isStaff) {
         navLinks.innerHTML = '';
         return;

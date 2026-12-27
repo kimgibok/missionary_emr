@@ -54,6 +54,20 @@
     color: var(--color-text-muted);
     margin-top: 2px;
 }
+
+/* 지금 고른 미션 */
+.mission-option.is-current {
+    border-color: var(--color-accent);
+}
+
+.mission-cancel {
+    display: block;
+    min-height: 44px;
+    line-height: 44px;
+    text-align: center;
+    font-size: 14px;
+    color: var(--color-text-muted);
+}
 /* 토큰 만료로 로그인 화면에 왔을 때 - 출력 PC처럼 지켜보는 사람이 없는 기기에서도 눈에 띄게 */
 .login-expired {
     display: flex;

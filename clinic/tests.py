@@ -205,3 +205,81 @@ class AssignmentScopeTests(Fixture):
 
     def test_doctor_other_doctor_assignment(self):
         self.assertEqual(self.get(self.doctor2, f'visit-departments/{self.vd_a.id}/').status_code, 403)
+
+
+class MissionSelectTests(Fixture):
+    """
+    미션 선택 (2026-12-27): 진행 중인 미션이 둘 이상이면 고른 미션 하나의 역할·데이터만 쓴다.
+    two_hats = 미션 A 접수팀 + 미션 B 진료팀 (B에서 visit_b에 배정됨)
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.two_hats = User.objects.create_user('twohats', password='x', name='두역할')
+        MissionMembership.objects.create(user=cls.two_hats, mission=cls.mission_a, role=cls.roles['접수팀'])
+        MissionMembership.objects.create(user=cls.two_hats, mission=cls.mission_b, role=cls.roles['진료팀'])
+        VisitDepartment.objects.create(visit=cls.visit_b, user=cls.two_hats, assigned_by=cls.reception_b)
+
+    def select(self, user, mission):
+        return self.client_for(user).post('/api/v1/auth/select-mission/', {'mission': mission.id if mission else ''})
+
+    def test_list_shows_both_missions(self):
+        data = self.get(self.two_hats, 'auth/missions/').json()
+        self.assertEqual({m['mission_id']: m['role'] for m in data['missions']},
+                         {self.mission_a.id: '접수팀', self.mission_b.id: '진료팀'})
+        self.assertIsNone(data['selected'])
+
+    def test_role_follows_selected_mission(self):
+        """A를 고르면 접수팀 API만, B를 고르면 진료팀 API만 (두 역할이 섞이지 않는다)"""
+        self.assertEqual(self.select(self.two_hats, self.mission_a).status_code, 200)
+        self.assertEqual(self.get(self.two_hats, 'visits/').status_code, 200)
+        self.assertEqual(self.get(self.two_hats, 'visit-departments/').status_code, 403)
+
+        self.assertEqual(self.select(self.two_hats, self.mission_b).status_code, 200)
+        self.assertEqual(self.get(self.two_hats, 'visits/').status_code, 403)
+        self.assertEqual(self.get(self.two_hats, 'visit-departments/').status_code, 200)
+        self.assertEqual(self.get(self.two_hats, 'auth/missions/').json()['selected'], self.mission_b.id)
+
+    def test_data_follows_selected_mission(self):
+        self.select(self.two_hats, self.mission_a)
+        names = {p['name_kr'] for p in self.get(self.two_hats, 'patients/?search=환자').json()['results']}
+        self.assertIn('환자A', names)
+        self.assertNotIn('환자B', names)
+        self.assertEqual(self.get(self.two_hats, f'visits/{self.visit_b.id}/').status_code, 404)
+
+        self.select(self.two_hats, self.mission_b)
+        self.assertEqual(self.get(self.two_hats, f'patients/{self.patient_b.id}/').status_code, 200)
+        self.assertEqual(self.get(self.two_hats, f'patients/{self.patient_a.id}/').status_code, 404)
+
+    def test_cannot_select_other_or_past_mission(self):
+        self.assertEqual(self.select(self.reception, self.mission_b).status_code, 400)   # 팀원이 아님
+        self.assertEqual(self.select(self.doctor, self.mission_c).status_code, 400)      # 끝난 미션
+        self.assertEqual(self.select(self.reception, None).status_code, 400)
+
+    def test_login_resets_selection(self):
+        """로그인할 때마다 다시 정한다 - 하나면 자동, 여러 개면 비움"""
+        self.select(self.two_hats, self.mission_b)
+        self.two_hats.set_password('Mada-gascar-2027')
+        self.two_hats.save()
+        from rest_framework.test import APIClient as Client
+        Client().post('/api/v1/auth/login/', {'username': 'twohats', 'password': 'Mada-gascar-2027'})
+        self.two_hats.refresh_from_db()
+        self.assertIsNone(self.two_hats.selected_mission_id)
+
+        self.reception.set_password('Mada-gascar-2027')
+        self.reception.save()
+        Client().post('/api/v1/auth/login/', {'username': 'reception', 'password': 'Mada-gascar-2027'})
+        self.reception.refresh_from_db()
+        self.assertEqual(self.reception.selected_mission_id, self.mission_a.id)
+
+    def test_superuser_selects_any_active_mission(self):
+        """관리자는 팀원이 아니어도 진행 중인 미션을 고를 수 있고, 팀 화면은 그 미션만 보인다"""
+        ids = {m['mission_id'] for m in self.get(self.admin, 'auth/missions/').json()['missions']}
+        self.assertEqual(ids, {self.mission_a.id, self.mission_b.id})
+        self.assertEqual(self.select(self.admin, self.mission_c).status_code, 400)
+        self.assertEqual(self.select(self.admin, self.mission_b).status_code, 200)
+        names = {p['name_kr'] for p in self.get(self.admin, 'patients/?search=환자').json()['results']}
+        self.assertIn('환자B', names)
+        self.assertNotIn('환자A', names)
+        self.assertEqual(self.get(self.admin, f'visits/{self.visit_a.id}/').status_code, 404)

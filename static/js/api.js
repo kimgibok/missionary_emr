@@ -15,7 +15,7 @@ function clearToken() {
 // 로그인할 때 저장하는 키 - 로그아웃·만료 때는 이것만 지운다.
 // localStorage.clear()를 쓰면 약국 출력 PC의 [자동 출력]·용지 같은 기기 설정까지 지워진다.
 const AUTH_KEYS = ['token', 'token_expires_at', 'user_name', 'username', 'is_superuser', 'is_staff', 'field_role',
-    'current_mission_id', 'missions_to_select'];
+    'current_mission_id', 'missions_to_select', 'mission_count', 'mission_label'];
 const AUTH_EXPIRED_KEY = 'auth_expired';    // 만료로 로그인 화면에 왔는지 (sessionStorage, 로그인 화면이 크게 알린다)
 
 function clearAuth() {

@@ -45,22 +45,25 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
 
 // 최상위 → 관리자 화면 / 스태프 → 현장 역할이 있으면 현장 화면(nav에 '관리자'), 없으면 관리자 화면 / 그 밖 → 현장 화면
 function routeAfterLogin(data) {
+    const missions = data.current_missions;
+    localStorage.setItem('mission_count', String(missions.length));     // 2개 이상이면(관리자는 늘) 계정 창에 [미션 바꾸기]
+    if (missions.length === 1) {
+        localStorage.setItem('field_role', missions[0].role);
+        localStorage.setItem('mission_label', `${missions[0].country} · ${missions[0].role}`);
+    }
+
     if (data.is_superuser) {
         window.location.href = '/manage/';
         return;
     }
 
-    const missions = data.current_missions;
-
     if (missions.length === 0) {
         window.location.href = data.is_staff ? '/manage/' : '/no-mission/';
     } else if (missions.length === 1) {
         localStorage.setItem('current_mission_id', missions[0].mission_id);
-        localStorage.setItem('field_role', missions[0].role);
         window.location.href = ROLE_PAGE_MAP[missions[0].role] || '/no-mission/';
     } else {
-        localStorage.setItem('missions_to_select', JSON.stringify(missions));
-        window.location.href = '/select-mission/';
+        window.location.href = '/select-mission/';     // 목록은 그 화면이 서버에서 받는다
     }
 }
 

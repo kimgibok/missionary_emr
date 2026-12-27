@@ -15,7 +15,7 @@ from .models import (
     Drug, Prescription, PrescriptionDrug, MissionStock, SurgeryRecord, SurgeryRecordHistory,
 )
 from .permissions import (
-    get_active_memberships,
+    get_current_mission,    # 지금 일하는 미션 - 미션 선택 화면에서 고른 것(permissions.py)
     IsReceptionTeam, IsClinicalTeam, IsPharmacyTeam,
     IsInfoOrReceptionTeam, IsReceptionOrClinicalTeam, IsInfoOrReceptionOrClinicalTeam, IsClinicalOrPharmacyTeam,
     IsAssignedDoctor, IsPrescriptionOwner, CanCancelAssignment,
@@ -33,12 +33,6 @@ from .serializers import (
     PrescriptionDrugCreateSerializer, PrescriptionDrugClinicalUpdateSerializer, PrescriptionDrugUpdateSerializer,
     MissionStockSerializer, PharmacyVisitSerializer, SurgeryRecordSerializer, SurgeryRecordHistorySerializer, user_label,
 )
-
-
-def get_current_mission(user):
-    """로그인한 유저의 현재 진행중인 미션 (여러 개면 일단 첫 번째로 처리)"""
-    membership = get_active_memberships(user).first()
-    return membership.mission if membership else None
 
 
 def post_op_annotations(prefix=''):
