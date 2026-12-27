@@ -231,3 +231,50 @@ class MissionMemberTests(Fixture):
         self.staff.save()
         res = self.client_for(self.admin).post('/api/v1/manage/memberships/', {'mission': self.empty_mission.id, 'user': self.staff.id, 'role': self.role_reception.id})
         self.assertEqual(res.status_code, 400)
+
+
+class SecurityPass2Tests(Fixture):
+    """보안 점검 (2차 수정분, 2026-12-27)"""
+
+    def test_password_change_counts_toward_lock(self):
+        """지금 비밀번호를 5번 틀리면 계정이 잠기고 그 로그인도 끊긴다 (훔친 토큰으로 비밀번호 맞혀 보기 막기)"""
+        client = self.client_for(self.plain)
+        for _ in range(4):
+            self.assertEqual(client.post('/api/v1/auth/password/', {'old_password': 'wrong', 'new_password': GOOD_PASSWORD}).status_code, 400)
+        res = client.post('/api/v1/auth/password/', {'old_password': 'wrong', 'new_password': GOOD_PASSWORD})
+        self.assertEqual(res.status_code, 429)
+        self.assertTrue(res.json()['locked'])
+        self.assertFalse(Token.objects.filter(user=self.plain).exists())
+        # 맞는 비밀번호로도 로그인 안 됨 (잠김)
+        self.assertEqual(APIClient().post('/api/v1/auth/login/', {'username': 'plain', 'password': 'x'}).status_code, 429)
+
+    def test_password_similar_to_name_rejected(self):
+        res = self.client_for(self.admin).post('/api/v1/manage/accounts/',
+                                               {'username': 'kimdoctor', 'name': 'kimdoctor2027', 'password': 'kimdoctor2027'})
+        self.assertEqual(res.status_code, 400)
+
+    def test_inactive_doctor_not_assignable(self):
+        """사용 중지된 의사는 대기 인원 목록에 없고 배정받지 않는다"""
+        self.doctor.is_active = False
+        self.doctor.save()
+        reception = User.objects.create_user('recep', password='x', name='접수')
+        MissionMembership.objects.create(user=reception, mission=self.mission, role=self.role_reception)
+        client = self.client_for(reception)
+        ids = [d['id'] for d in client.get('/api/v1/visit-departments/wait-counts/').json()]
+        self.assertNotIn(self.doctor.id, ids)
+        visit = Visit.objects.get(mission=self.mission, reg_no=1)
+        VisitDepartment.objects.filter(visit=visit).delete()
+        res = client.post('/api/v1/visit-departments/', {'visit': visit.id, 'user': self.doctor.id})
+        self.assertEqual(res.status_code, 400)
+
+    def test_staff_cannot_select_unrelated_mission(self):
+        """스태프는 최상위가 아니라 팀원인 미션만 고른다"""
+        res = self.client_for(self.staff).post('/api/v1/auth/select-mission/', {'mission': self.mission.id})
+        self.assertEqual(res.status_code, 400)
+
+    def test_staff_cannot_escalate(self):
+        """스태프는 계정 API로 자기 권한을 올릴 수 없다"""
+        res = self.client_for(self.staff).patch(f'/api/v1/manage/accounts/{self.staff.id}/', {'level': 'superuser'})
+        self.assertEqual(res.status_code, 403)
+        self.staff.refresh_from_db()
+        self.assertFalse(self.staff.is_superuser)

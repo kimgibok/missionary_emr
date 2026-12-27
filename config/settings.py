@@ -109,6 +109,7 @@ DATABASES = {
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+        'OPTIONS': {'user_attributes': ('username', 'name')},   # 아이디·이름과 비슷한 비밀번호 금지
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',

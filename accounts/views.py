@@ -109,7 +109,8 @@ class PasswordChangeView(APIView):
     """
     내 비밀번호 바꾸기 (모든 계정, 계정 버튼 창) - POST {old_password, new_password}
     바꾸면 로그인(토큰)이 끊겨서 새 비밀번호로 다시 로그인한다.
-    지금 비밀번호를 맞혀 보는 데 쓰이지 않게 로그인과 같은 기기별 횟수 제한을 건다.
+    지금 비밀번호를 맞혀 보는 데 쓰이지 않게(남이 켜 둔 화면·훔친 토큰으로) 틀린 횟수를 로그인 잠금과 같이 센다
+    - 5번 틀리면 계정이 잠기고 지금 로그인도 끊긴다. 계정마다 1분 20번 제한도 있다.
     """
     permission_classes = [IsAuthenticated]
     throttle_classes = [PasswordChangeThrottle]
@@ -118,8 +119,22 @@ class PasswordChangeView(APIView):
         user = request.user
         old = request.data.get('old_password') or ''
         new = request.data.get('new_password') or ''
+        wait = lockout.locked_seconds(user.username)
+        if wait:
+            Token.objects.filter(user=user).delete()
+            return Response({'detail': lockout.locked_message(wait), 'locked': True}, status=429)
         if not user.check_password(old):
-            return Response({'detail': '지금 비밀번호가 맞지 않습니다.'}, status=400)
+            lock = lockout.record_failure(user.username)
+            wait = lockout.locked_seconds(user.username)
+            if wait:    # 방금 틀려서 잠겼다 → 이 로그인도 끊는다
+                Token.objects.filter(user=user).delete()
+                return Response({'detail': lockout.locked_message(wait), 'locked': True}, status=429)
+            left = lockout.lock_fails() - lock.failed_count
+            message = '지금 비밀번호가 맞지 않습니다.'
+            if left <= 2:
+                message += f' ({left}번 더 틀리면 계정이 잠기고 로그아웃됩니다)'
+            return Response({'detail': message}, status=400)
+        lockout.clear(user.username)
         if not new:
             return Response({'detail': '새 비밀번호를 입력하세요.'}, status=400)
         if new == old:

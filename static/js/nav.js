@@ -114,6 +114,16 @@ async function savePassword() {
             window.location.href = '/';
         }, 1500);
     } catch (err) {
+        if (err.data && err.data.locked) {
+            // 지금 비밀번호를 여러 번 틀려 계정이 잠기고 로그인도 끊겼다 → 로그인 화면으로
+            closeModal();
+            showToast(err.message, true);
+            setTimeout(() => {
+                clearAuth();
+                window.location.href = '/';
+            }, 2500);
+            return;
+        }
         errorEl.textContent = err.message;
     } finally {
         passwordSaving = false;

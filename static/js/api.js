@@ -79,7 +79,9 @@ async function apiFetch(path, options = {}) {
     }
 
     if (!response.ok) {
-        throw new Error(data ? formatApiError(data) : `서버 오류가 발생했습니다. (${response.status}) 잠시 후 다시 시도해주세요.`);
+        const err = new Error(data ? formatApiError(data) : `서버 오류가 발생했습니다. (${response.status}) 잠시 후 다시 시도해주세요.`);
+        err.data = data;    // 화면이 서버 응답의 다른 값(예: locked)을 봐야 할 때
+        throw err;
     }
     if (data === null) {
         throw new Error('서버 응답을 읽을 수 없습니다. 잠시 후 다시 시도해주세요.');

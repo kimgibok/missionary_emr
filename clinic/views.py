@@ -176,7 +176,7 @@ class DoctorWaitCountsView(APIView):
             return Response([])
 
         doctors = sorted(
-            MissionMembership.objects.filter(mission=mission, role__name__in=DOCTOR_ROLES)
+            MissionMembership.objects.filter(mission=mission, role__name__in=DOCTOR_ROLES, user__is_active=True)
             .select_related('user', 'user__primary_department', 'role'),
             key=lambda m: (m.role.name == '수술팀', m.id),
         )
