@@ -11,6 +11,13 @@
 - 테스터 계정: 안내·접수·수술·약국·스태프 2개씩, 진료 3개 - 비밀번호는 무작위로 만들어 마지막에 표로 한 번만 보여 준다
 - 가짜 환자 40명, 지난 3일 진료 기록(접수 → 배정 → 처방 → 완료 → 약 수령, 어제 수술 → 오늘 드레싱 예정)
 - 오늘: 접수 대기 5 · 진료 대기 4(드레싱 1) · 조제 대기 2(1명은 '재고 확인')
+
+매일 아침 그날 대기 환자만 더 넣기 (현장 화면은 '오늘' 기준이라 다음 날이면 대기 목록이 빈다):
+
+    python manage.py seed_test_data --today  # 이미 있는 '테스트 미션'에 오늘 대기 환자만. 계정·테스터 기록은 그대로
+                                             # 같은 날 두 번 돌려도 한 번만 들어간다 (PythonAnywhere Tasks로 매일 자동 실행)
+
+'오늘'은 관리자 [설정] 탭의 현장 시간대 기준이다. 자동으로 넣은 방문은 병력 '기타'에 MARKER가 적혀 있다.
 """
 import random
 import secrets
@@ -21,10 +28,14 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import User
+from clinic.middleware import get_site_time_zone
 from clinic.models import (
     Department, Drug, DrugBatch, DrugCategory1, DrugCategory2, Mission, MissionMembership, MissionStock,
     Patient, Prescription, PrescriptionDrug, Role, SurgeryRecord, Visit, VisitDepartment,
 )
+
+MISSION_NAME = '테스트 미션'
+MARKER = '테스트용 자동 생성'   # 자동으로 넣은 방문의 병력 '기타' - 테스터가 알아보고, 같은 날 두 번 넣지 않는 데 쓴다
 
 ROLES = ['안내팀', '접수팀', '진료팀', '수술팀', '약국팀']
 DEPARTMENTS = ['CV', 'DM', 'DNT', 'ENDO(ED)', 'ENT', 'FM', 'GI', 'GS', 'NR(NU)', 'OBGY', 'OPH', 'OS', 'PED', 'PM', 'UR']
@@ -118,13 +129,21 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--seed', type=int, default=2027, help='무작위 값의 씨앗 (같은 값이면 같은 데이터)')
+        parser.add_argument('--today', action='store_true',
+                            help="이미 있는 '테스트 미션'에 오늘 대기 환자만 더 넣는다 (매일 아침 자동 실행용)")
 
     def handle(self, *args, **options):
+        # 현장 화면과 같은 '오늘' - 관리자 [설정] 탭의 시간대 (명령은 미들웨어를 거치지 않아서 직접 켠다)
+        timezone.activate(get_site_time_zone())
+        self.today = timezone.localdate()
+        if options['today']:
+            self.rng = random.Random(f"{options['seed']}-{self.today}")   # 날마다 다른 환자·주호소
+            self.handle_today()
+            return
         if Mission.objects.exists() or Patient.objects.exists():
             raise CommandError('이미 미션이나 환자가 있는 DB입니다. 테스트 데이터는 빈 DB(migrate 직후)에서만 만듭니다. '
                                '(실제 DB를 덮어쓰지 않으려고 멈췄습니다)')
         self.rng = random.Random(options['seed'])
-        self.today = timezone.localdate()
         with transaction.atomic():
             self.make_masters()
             self.make_mission()
@@ -218,7 +237,7 @@ class Command(BaseCommand):
     # ----- 진료 기록 -----
 
     def new_visit(self, day, reg_no, patient, intake=True, complaint=''):
-        visit = Visit(patient=patient, mission=self.mission, visit_date=day, reg_no=reg_no)
+        visit = Visit(patient=patient, mission=self.mission, visit_date=day, reg_no=reg_no, history_etc=MARKER)
         if patient.birth_year > self.today.year - 20:
             visit.weight = round(self.rng.uniform(8, 45), 1)
         if intake:
@@ -327,50 +346,114 @@ class Command(BaseCommand):
                 rx.dispensed_at = self.at(day, 9)
                 rx.save()
 
+    def handle_today(self):
+        """--today: 이미 있는 테스트 미션에 오늘 대기 환자만 (계정·테스터가 넣은 기록은 건드리지 않음)"""
+        self.mission = (Mission.objects.filter(country=MISSION_NAME, start_date__lte=self.today, end_date__gte=self.today)
+                        .order_by('-start_date').first())
+        if self.mission is None:
+            raise CommandError(f"오늘 진행 중인 '{MISSION_NAME}'이 없습니다. 먼저 빈 DB에서 seed_test_data를 실행하세요.")
+        if Visit.objects.filter(mission=self.mission, visit_date=self.today, history_etc=MARKER).exists():
+            self.stdout.write(f'{self.today} 테스트 대기 환자는 이미 넣었습니다. 건너뜁니다.')
+            return
+        self.team = {}
+        for m in (MissionMembership.objects.filter(mission=self.mission, user__is_active=True)
+                  .select_related('user', 'role').order_by('id')):
+            self.team.setdefault(m.role.name, []).append(m.user)
+        missing = [r for r in ('접수팀', '진료팀') if not self.team.get(r)]
+        if missing:
+            raise CommandError(f"테스트 미션에 {', '.join(missing)} 팀원이 없습니다. [계정] 탭에서 넣으세요.")
+        self.depts = {d.name: d for d in Department.objects.all()}
+        self.drugs = {d.name: d for d in Drug.objects.select_related('cat1')}
+        self.stocks = {}
+        for s in MissionStock.objects.filter(mission=self.mission, is_settled=False).select_related('drugbatch__drug'):
+            self.stocks.setdefault(s.drugbatch.drug.name, []).append(s)
+        patients = list(Patient.objects.filter(visits__mission=self.mission).distinct())
+        self.patients = {'child': [p for p in patients if p.birth_year > self.today.year - 20],
+                         'adult': [p for p in patients if p.birth_year <= self.today.year - 20], 'old': []}
+        with transaction.atomic():
+            added = self.make_today()
+        self.stdout.write(self.style.SUCCESS(
+            f'{self.today} 테스트 대기 환자 {added}명을 넣었습니다 (접수 대기·진료 대기·조제 대기).'))
+
     def make_today(self):
-        """오늘 - 접수 대기 5 · 진료 대기 4(드레싱 1) · 조제 대기 2(1명은 재고 확인)"""
+        """
+        오늘 - 조제 대기 2(1명은 재고 확인) · 진료 대기 3 + 드레싱 1(전에 수술한 환자가 있으면) · 접수 대기 5.
+        등록번호는 오늘 이미 있는 번호 다음부터. 돌려주는 값 = 넣은 방문 수
+        """
         now = timezone.now()
-        used = set()
-        pool = [p for p in self.patients['child'] + self.patients['adult'] + self.patients['old']]
+        today_ids = set(Visit.objects.filter(mission=self.mission, visit_date=self.today).values_list('patient_id', flat=True))
+        surgery_patients = set(SurgeryRecord.objects.filter(
+            kind='surgery', visit_department__visit__mission=self.mission).values_list('visit_department__visit__patient_id', flat=True))
+        pool = [p for p in self.patients['child'] + self.patients['adult'] + self.patients['old']
+                if p.id not in today_ids and p.id not in surgery_patients]
         self.rng.shuffle(pool)
-        surgery_patients = set(SurgeryRecord.objects.filter(kind='surgery').values_list(
-            'visit_department__visit__patient_id', flat=True))
 
         def take():
-            p = next(p for p in pool if p.id not in used and p.id not in surgery_patients)
-            used.add(p.id)
-            return p
+            """다시 온 환자 → 모자라면 새 환자"""
+            if pool:
+                patient = pool.pop()
+            else:
+                group = self.rng.choice(['child', 'adult', 'adult', 'old'])
+                patient = Patient.objects.create(
+                    name_kr=self.rng.choice(SURNAMES) + self.rng.choice(GIVEN),
+                    name_local=f'{self.rng.choice(LOCAL_FIRST)} {self.rng.choice(LOCAL_LAST)}',
+                    sex=self.rng.choice('MF'), birth_year=self.birth_year(group))
+            today_ids.add(patient.id)
+            return patient
 
-        reg_no = 0
+        last = Visit.objects.filter(mission=self.mission, visit_date=self.today).order_by('-reg_no').first()
+        reg_no = last.reg_no if last else 0
+        added = 0
         doctors = self.team['진료팀']
-        # 조제 대기 2 (먼저 온 환자)
+        fm = self.depts.get('FM') or Department.objects.first()
+
+        # 조제 대기 2 - 한 명은 보통, 한 명은 미션 재고보다 많이 처방해서 '재고 확인'
         for k in range(2):
             reg_no += 1
-            patient = take()
-            visit = self.new_visit(self.today, reg_no, patient, complaint='피부 가려움' if k else '두통')
-            vd = self.assign(visit, doctors[k], now - timedelta(hours=2), done=True)
-            if k:   # 클로르페니라민 3정 × 3회 × 7일 = 63정 > 미션 재고 40 → '재고 확인'
-                rx = Prescription.objects.create(visit_department=vd, department=self.depts['FM'])
-                PrescriptionDrug(prescription=rx, drug=self.drugs['클로르페니라민정 4mg'],
-                                 dose_per_intake=3, frequency_per_day=3, duration_days=7).save()
+            added += 1
+            visit = self.new_visit(self.today, reg_no, take(), complaint='피부 가려움' if k else '두통')
+            vd = self.assign(visit, doctors[k % len(doctors)], now - timedelta(hours=2), done=True)
+            rx = Prescription.objects.create(visit_department=vd, department=fm)
+            if k:
+                drug = self.drugs.get('클로르페니라민정 4mg') or next(iter(self.drugs.values()))
+                most = max((s.remaining_qty for s in self.stocks.get(drug.name, [])), default=0)
+                PrescriptionDrug(prescription=rx, drug=drug, quantity=most + 30).save(skip_recalculate=True)
             else:
-                self.prescribe(vd, 'FM', ['타이레놀정 500mg'])
-        # 진료 대기 3 + 드레싱 1 (어제 수술한 환자)
+                drug = self.drugs.get('타이레놀정 500mg')
+                if drug and self.stocks.get(drug.name):
+                    PrescriptionDrug(prescription=rx, drug=drug, dose_per_intake=1, frequency_per_day=3, duration_days=3).save()
+
+        # 진료 대기 3
         for k in range(3):
             reg_no += 1
+            added += 1
             patient = take()
             complaint, dept, _ = self.pick_case(patient)
             visit = self.new_visit(self.today, reg_no, patient, complaint=complaint)
-            self.assign(visit, doctors[2] if dept == 'PED' else doctors[k % 2], now - timedelta(minutes=40 - k * 10))
-        yesterday_surgery = SurgeryRecord.objects.filter(
-            kind='surgery', visit_department__visit__visit_date=self.today - timedelta(days=1)).first()
-        reg_no += 1
-        visit = self.new_visit(self.today, reg_no, yesterday_surgery.visit_department.visit.patient, complaint='드레싱')
-        self.assign(visit, yesterday_surgery.surgeon, now - timedelta(minutes=15))
+            doctor = doctors[2] if dept == 'PED' and len(doctors) > 2 else doctors[k % min(2, len(doctors))]
+            self.assign(visit, doctor, now - timedelta(minutes=40 - k * 10))
+
+        # 드레싱 1 - 오늘 전에 수술했고 오늘 아직 안 온 환자 (집도의가 이 미션 수술팀이면)
+        surgeons = set(u.id for u in self.team.get('수술팀', []))
+        surgery = (SurgeryRecord.objects.filter(kind='surgery', visit_department__visit__mission=self.mission,
+                                                visit_department__visit__visit_date__lt=self.today, surgeon_id__in=surgeons)
+                   .exclude(visit_department__visit__patient_id__in=today_ids)
+                   .select_related('visit_department__visit__patient', 'surgeon')
+                   .order_by('-visit_department__visit__visit_date').first())
+        if surgery:
+            reg_no += 1
+            added += 1
+            patient = surgery.visit_department.visit.patient
+            today_ids.add(patient.id)
+            visit = self.new_visit(self.today, reg_no, patient, complaint='드레싱')
+            self.assign(visit, surgery.surgeon, now - timedelta(minutes=15))
+
         # 접수 대기 5 (안내팀이 등록만 함 - 주호소 없음)
         for _ in range(5):
             reg_no += 1
+            added += 1
             self.new_visit(self.today, reg_no, take(), intake=False)
+        return added
 
     # ----- 결과 -----
 
