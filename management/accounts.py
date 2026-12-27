@@ -157,6 +157,11 @@ class AccountDetailView(generics.RetrieveUpdateAPIView):
     def get_queryset(self):
         return account_queryset()
 
+    def update(self, request, *args, **kwargs):
+        # '최상위가 한 명은 남는다' 확인과 저장을 한 번에 - 두 관리자가 서로를 동시에 내려도 둘 다 내려가지 않게
+        with transaction.atomic():
+            return super().update(request, *args, **kwargs)
+
 
 class AccountSetPasswordView(APIView):
     """POST {password} - 관리자가 비밀번호를 새로 정해 준다. 그 계정의 로그인은 끊기고 잠금도 풀린다."""
@@ -224,9 +229,10 @@ class MissionDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
 
     def perform_destroy(self, instance):
         # Visit·MissionStock은 미션을 CASCADE로 물고 있어서, 막지 않으면 진료·재고 기록이 통째로 사라진다
-        if instance.visits.exists() or instance.mission_stocks.exists():
-            raise ValidationError({'detail': '방문 기록이나 재고 배분이 있는 미션은 지울 수 없습니다.'})
-        instance.delete()
+        with transaction.atomic():
+            if instance.visits.exists() or instance.mission_stocks.exists():
+                raise ValidationError({'detail': '방문 기록이나 재고 배분이 있는 미션은 지울 수 없습니다.'})
+            instance.delete()
 
 
 # =====================================================

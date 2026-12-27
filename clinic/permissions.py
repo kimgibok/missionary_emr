@@ -185,7 +185,8 @@ def scope_visits(user, qs):
 
 def is_mission_doctor(user, mission_id):
     """그 미션의 진료팀·수술팀 멤버인지 (배정받을 수 있는 사람)"""
-    return MissionMembership.objects.filter(user=user, mission_id=mission_id, role__name__in=DOCTOR_ROLES).exists()
+    return MissionMembership.objects.filter(user=user, user__is_active=True, mission_id=mission_id,
+                                            role__name__in=DOCTOR_ROLES).exists()
 
 
 class IsAssignedDoctor(BasePermission):
