@@ -5,7 +5,7 @@ from .views import (
     DrugCategory1ViewSet, DrugCategory2ViewSet, DrugViewSet, DrugBatchViewSet, MissionStockViewSet,
     MissionListView, VisitStatsView, DrugStatsView, MissionStockExportView, StockAdjustmentListView, SiteConfigView,
     DrugInfoStatusView, DrugInfoSearchView, DrugInfoMatchView, DrugInfoDetailView,
-    SurgeryStatsView, SurgeryListExportView, ReportView,
+    SurgeryStatsView, SurgeryListExportView, ReportView, LoginLockListView, LoginLockUnlockView,
 )
 
 router = DefaultRouter()
@@ -26,6 +26,8 @@ urlpatterns = [
     path('mission-stocks/export/', MissionStockExportView.as_view(), name='mission-stock-export'),
     path('stock-adjustments/', StockAdjustmentListView.as_view(), name='stock-adjustment-list'),
     path('site-config/', SiteConfigView.as_view(), name='site-config'),
+    path('login-locks/', LoginLockListView.as_view(), name='login-lock-list'),
+    path('login-locks/<int:pk>/unlock/', LoginLockUnlockView.as_view(), name='login-lock-unlock'),
     path('drug-info/', DrugInfoStatusView.as_view(), name='drug-info-status'),
     path('drug-info/search/', DrugInfoSearchView.as_view(), name='drug-info-search'),
     path('drug-info/match/', DrugInfoMatchView.as_view(), name='drug-info-match'),   # <item_seq>/보다 먼저

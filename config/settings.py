@@ -19,13 +19,20 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-4ex-1j!7gt@it@fn_l0i*!y^(^gz+_p=-2qwc-d*a00+qresao'
+# ----- 개발용 기본값 (이 PC에서 개발·테스트할 때) -----
+# 아래 SECRET_KEY는 git에 올라가 있어서 **개발용으로만** 쓴다. 테스트 서버·현장 노트북은
+# config/local_settings.py에 새 키를 넣고 DEBUG = False로 바꾼다 (견본: local_settings.example.py).
+# DEBUG = False인데 이 개발용 키를 그대로 쓰면 서버가 시작하지 않는다(맨 아래 확인).
+DEV_SECRET_KEY = 'django-insecure-4ex-1j!7gt@it@fn_l0i*!y^(^gz+_p=-2qwc-d*a00+qresao'
+SECRET_KEY = DEV_SECRET_KEY
 
-# SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
 ALLOWED_HOSTS = ['*']
+
+# 인터넷 테스트 서버(HTTPS)면 local_settings.py에서 True - 쿠키·HTTPS 강제·HSTS를 켠다(맨 아래).
+# 현장 노트북(핫스팟, http)은 False 그대로.
+USE_HTTPS = False
 
 
 # Application definition
@@ -116,6 +123,14 @@ AUTH_PASSWORD_VALIDATORS = [
 
 AUTH_USER_MODEL = 'accounts.User'
 
+# 로그인 잠금 (accounts/lockout.py) - 화면 로그인과 Django admin 로그인 둘 다
+AUTHENTICATION_BACKENDS = ['accounts.backends.LockoutModelBackend']
+LOGIN_LOCK_FAILS = 5        # 같은 아이디로 연속 이만큼 틀리면
+LOGIN_LOCK_MINUTES = 15     # 이만큼(분) 잠근다. 관리자 [설정] 탭에서 바로 풀 수 있다
+
+# Django admin 주소 - 인터넷에 올리는 서버는 local_settings.py에서 짐작하기 어려운 주소로 바꾼다 (끝에 '/')
+ADMIN_URL = 'admin/'
+
 
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
@@ -136,6 +151,7 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
+STATIC_ROOT = BASE_DIR / 'staticfiles'     # 배포할 때 collectstatic이 모으는 곳 (git 제외)
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -152,6 +168,8 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PAGINATION_CLASS': 'clinic.pagination.FlexiblePagination',
     'PAGE_SIZE': 20,
+    # 같은 기기(IP)에서 로그인 시도 횟수 제한 (accounts.views.LoginRateThrottle)
+    'DEFAULT_THROTTLE_RATES': {'login': '20/min'},
 }
 
 
@@ -166,3 +184,29 @@ try:
     from .local_settings import *  # noqa: F401,F403
 except ImportError:
     pass
+
+
+# ----- 배포 보안 설정 (local_settings.py를 읽은 뒤에 정한다) -----
+from django.core.exceptions import ImproperlyConfigured  # noqa: E402
+
+if not DEBUG and SECRET_KEY == DEV_SECRET_KEY:
+    raise ImproperlyConfigured(
+        'DEBUG = False인데 git에 있는 개발용 SECRET_KEY를 쓰고 있습니다. config/local_settings.py에 새 SECRET_KEY를 넣으세요.'
+    )
+if not ADMIN_URL.endswith('/') or ADMIN_URL.startswith('/'):
+    raise ImproperlyConfigured("ADMIN_URL은 앞에 '/' 없이, 끝에 '/'를 붙여 적습니다. 예: 'emr-admin-xxxx/'")
+
+X_FRAME_OPTIONS = 'DENY'            # 다른 사이트가 이 화면을 iframe으로 감싸지 못하게
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+
+if USE_HTTPS:
+    if '*' in ALLOWED_HOSTS:
+        raise ImproperlyConfigured('인터넷 서버(USE_HTTPS = True)에서는 ALLOWED_HOSTS에 서버 주소를 적으세요("*" 안 됨).')
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')   # PythonAnywhere처럼 앞단 프록시가 HTTPS를 처리할 때
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 30     # 30일 동안 브라우저가 이 주소는 HTTPS로만 접속
+    # 하위 도메인 포함·preload 목록 등록은 하지 않는다 - PythonAnywhere 같은 남의 도메인 아래 주소라서 (check --deploy 경고 2개를 끔)
+    SILENCED_SYSTEM_CHECKS = ['security.W005', 'security.W021']

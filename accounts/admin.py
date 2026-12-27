@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
-from .models import User
+from .models import LoginLock, User
 
 
 class CustomUserAdmin(UserAdmin):
@@ -11,3 +11,9 @@ class CustomUserAdmin(UserAdmin):
 
 
 admin.site.register(User, CustomUserAdmin)
+
+
+@admin.register(LoginLock)
+class LoginLockAdmin(admin.ModelAdmin):
+    list_display = ('username', 'failed_count', 'last_failed_at', 'locked_until')
+    search_fields = ('username',)

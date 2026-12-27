@@ -50,7 +50,7 @@ function missionChipHtml(m) {
 
 function renderMissionChips() {
     byId('mission-chips').innerHTML = missions.length === 0
-        ? '<p class="empty-text">미션이 없습니다. Django admin(/admin/)에서 미션을 먼저 만드세요.</p>'
+        ? '<p class="empty-text">미션이 없습니다. Django admin에서 미션을 먼저 만드세요.</p>'
         : missions.map(missionChipHtml).join('');
 }
 
@@ -2361,7 +2361,59 @@ byId('tz-select').addEventListener('change', () => {
 });
 byId('tz-save-btn').addEventListener('click', openTimeZoneConfirm);
 
-TAB_LOADERS.settings = loadSiteConfig;
+// ----- 잠긴 계정 (로그인 잠금 풀기) -----
+
+function lockRowHtml(l) {
+    const who = l.is_user ? `${escapeHtml(l.username)} · ${escapeHtml(l.name)}` : `${escapeHtml(l.username)}`;
+    return `
+        <div class="admin-row" data-id="${l.id}">
+            <span class="admin-row-main">
+                <span class="admin-row-title">${who}</span>
+                <span class="admin-row-sub">${l.failed_count}번 틀림 · ${escapeHtml(l.locked_at)} 잠김 · ${escapeHtml(l.locked_until)}에 풀림 (${l.remaining_minutes}분 남음)</span>
+            </span>
+            <span class="admin-row-tags">
+                ${l.is_user ? '' : '<span class="doctor-tag dressing-tag" title="이런 아이디의 계정이 없습니다">없는 아이디</span>'}
+            </span>
+            <span class="admin-row-actions">
+                <button type="button" class="btn-secondary btn-small" data-action="unlock">잠금 풀기</button>
+            </span>
+        </div>`;
+}
+
+async function loadLoginLocks() {
+    try {
+        const data = await apiFetch('/manage/login-locks/');
+        byId('lock-note').textContent = `비밀번호를 ${data.fails}번 연속 틀린 아이디는 ${data.minutes}분 동안 잠기고, 시간이 지나면 저절로 풀립니다.`;
+        byId('lock-list').innerHTML = data.results.length === 0
+            ? '<p class="empty-text">잠긴 계정이 없습니다.</p>'
+            : data.results.map(lockRowHtml).join('');
+    } catch (err) {
+        byId('lock-list').innerHTML = `<p class="empty-text is-error">${escapeHtml(err.message)}</p>`;
+    }
+}
+
+byId('lock-refresh-btn').addEventListener('click', loadLoginLocks);
+
+byId('lock-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-action="unlock"]');
+    if (!btn || isBusy) return;
+    isBusy = true;
+    btn.disabled = true;
+    try {
+        const data = await apiFetch(`/manage/login-locks/${btn.closest('.admin-row').dataset.id}/unlock/`, { method: 'POST' });
+        showToast(`${data.username} 잠금을 풀었습니다. 바로 로그인할 수 있어요.`);
+    } catch (err) {
+        showToast(err.message, true);
+    } finally {
+        isBusy = false;
+        loadLoginLocks();
+    }
+});
+
+TAB_LOADERS.settings = () => {
+    loadSiteConfig();
+    loadLoginLocks();
+};
 
 
 // =====================================================

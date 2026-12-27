@@ -273,6 +273,16 @@
                 <p class="error-message" id="tz-error"></p>
                 <p class="tz-updated" id="tz-updated"></p>
             </section>
+
+            <!-- 로그인 잠금 - 비밀번호를 여러 번 틀려 잠긴 아이디 (시간이 지나면 저절로 풀림) -->
+            <section class="card">
+                <div class="card-head">
+                    <h2 class="card-title">잠긴 계정</h2>
+                    <button class="btn-secondary btn-small" type="button" id="lock-refresh-btn">새로고침</button>
+                </div>
+                <p class="modal-note" id="lock-note"></p>
+                <div class="admin-list" id="lock-list"></div>
+            </section>
         </div>
     </main>
 

@@ -19,6 +19,8 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts import lockout
+from accounts.models import LoginLock, User
 from clinic.drug_excel import INVALID_SHEET_CHARS, DrugImporter, export_workbook
 from clinic.middleware import get_site_time_zone
 from clinic.models import (
@@ -430,6 +432,51 @@ class DrugInfoDetailView(APIView):
             return Response(mfds.detail(item_seq))
         except mfds.MfdsError as err:
             return Response({'detail': str(err)}, status=err.status)
+
+
+# =====================================================
+# 설정 - 잠긴 계정 (로그인 5번 틀림 → 15분 잠금, accounts/lockout.py)
+# =====================================================
+
+class LoginLockListView(APIView):
+    """지금 잠겨 있는 아이디 목록 (풀리는 시각 순) - [설정] 탭 '잠긴 계정'"""
+    permission_classes = [IsSuperUser]
+
+    def get(self, request):
+        now = timezone.now()
+        locks = list(LoginLock.objects.filter(locked_until__gt=now).order_by('locked_until'))
+        names = dict(User.objects.filter(username__in=[l.username for l in locks]).values_list('username', 'name'))
+
+        def wall(dt):
+            return timezone.localtime(dt).strftime('%m/%d %H:%M')
+
+        return Response({
+            'fails': lockout.lock_fails(),
+            'minutes': lockout.lock_minutes(),
+            'results': [
+                {
+                    'id': l.id,
+                    'username': l.username,
+                    'name': names.get(l.username, ''),      # 없는 아이디면 '' (누가 아이디를 맞혀 보는 중일 수 있음)
+                    'is_user': l.username in names,
+                    'failed_count': l.failed_count,
+                    'locked_at': wall(l.locked_at) if l.locked_at else '',
+                    'locked_until': wall(l.locked_until),
+                    'remaining_minutes': max(1, -(-int((l.locked_until - now).total_seconds()) // 60)),
+                }
+                for l in locks
+            ],
+        })
+
+
+class LoginLockUnlockView(APIView):
+    """잠금 풀기 - 그 아이디의 기록을 지운다(틀린 횟수도 0)"""
+    permission_classes = [IsSuperUser]
+
+    def post(self, request, pk):
+        lock = get_object_or_404(LoginLock, pk=pk)
+        lockout.clear(lock.username)
+        return Response({'username': lock.username})
 
 
 # =====================================================
