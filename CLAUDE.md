@@ -52,7 +52,7 @@ missionary_emr/
 │   ├─ drug_excel.py        약품 엑셀 가져오기(DrugImporter - 표준 양식·옛 약품 리스트 양식)·내보내기(export_workbook) - 관리자 API와 커맨드 공용
 │   ├─ management/commands/import_drugs.py   drug_excel을 부르는 커맨드 (기본 미리보기, --commit)
 │   ├─ management/commands/seed_test_data.py 테스트 서버용 가짜 데이터(빈 DB에서만) - 약 30종·테스트 미션·테스터 계정 13개(비밀번호는 실행 때 무작위로 한 번만 표시)·환자 40명·지난 3일 기록·오늘 대기,
-│                                            `--today` = 이미 있는 '테스트 미션'에 그날 대기 환자만(하루 한 번, 병력 '기타'에 '테스트용 자동 생성') - 서버 Tasks로 매일 아침. '오늘'은 [설정] 탭 시간대
+│                                            `--today` = 이미 있는 '테스트 미션'에 그날 대기 환자만(하루 한 번, 병력 '기타'에 '테스트용 자동 생성') - 테스트 서버는 `TEST_DAILY_SEED = True`(local_settings)로 그날 첫 로그인 때 자동(PythonAnywhere 무료는 예약 작업 불가). '오늘'은 [설정] 탭 시간대
 │   ├─ templatetags/static_version.py   {% static_v %} - 정적 파일 주소에 ?v=수정시각 (캐시 자동 갱신)
 │   ├─ serializers.py / views.py / urls.py / admin.py
 ├─ management/              관리자 전용 API (모델 없음, clinic 모델을 import해서 사용)
