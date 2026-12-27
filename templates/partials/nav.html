@@ -4,10 +4,10 @@
         <div class="nav-links" id="nav-links"></div>
     </div>
     <div class="nav-right">
-        <!-- PC: 이름 + 로그아웃 -->
-        <span class="nav-user" id="nav-user"></span>
+        <!-- PC: 이름(누르면 계정 창) + 로그아웃 -->
+        <button class="nav-user" id="nav-user" type="button" aria-haspopup="true" aria-controls="nav-account-menu" title="계정"></button>
         <button class="nav-logout" id="nav-logout-btn" type="button">로그아웃</button>
-        <!-- 폰: 계정 버튼(이름 첫 글자) → 누르면 이름 + 로그아웃 -->
+        <!-- 폰: 계정 버튼(이름 첫 글자) → 누르면 이름 + 비밀번호 바꾸기 + 로그아웃 -->
         <button class="nav-account-btn" id="nav-account-btn" type="button"
                 aria-haspopup="true" aria-expanded="false" aria-controls="nav-account-menu" aria-label="계정">
             <span class="nav-account-initial" id="nav-account-initial"></span>
@@ -15,7 +15,8 @@
         </button>
         <div class="nav-account-menu" id="nav-account-menu" hidden>
             <p class="nav-account-name" id="nav-account-name"></p>
-            <button class="nav-account-logout" id="nav-menu-logout-btn" type="button">로그아웃</button>
+            <button class="nav-account-item" id="nav-password-btn" type="button">비밀번호 바꾸기</button>
+            <button class="nav-account-item nav-account-logout" id="nav-menu-logout-btn" type="button">로그아웃</button>
         </div>
     </div>
 </nav>

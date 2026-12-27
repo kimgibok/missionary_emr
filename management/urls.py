@@ -7,6 +7,10 @@ from .views import (
     DrugInfoStatusView, DrugInfoSearchView, DrugInfoMatchView, DrugInfoDetailView,
     SurgeryStatsView, SurgeryListExportView, ReportView, LoginLockListView, LoginLockUnlockView,
 )
+from .accounts import (
+    AccountListCreateView, AccountDetailView, AccountSetPasswordView, AccountOptionsView,
+    MissionDetailView, MembershipListCreateView, MembershipDetailView,
+)
 
 router = DefaultRouter()
 router.register('drug-categories1', DrugCategory1ViewSet, basename='drugcategory1')
@@ -18,6 +22,14 @@ router.register('mission-stocks', MissionStockViewSet, basename='missionstock-ad
 # 고정 경로(export/ 등)는 라우터 URL(mission-stocks/<pk>/)보다 먼저 둔다
 urlpatterns = [
     path('missions/', MissionListView.as_view(), name='mission-list'),
+    path('missions/<int:pk>/', MissionDetailView.as_view(), name='mission-detail'),
+    # [계정] 탭 (최상위만)
+    path('accounts/', AccountListCreateView.as_view(), name='account-list'),
+    path('accounts/options/', AccountOptionsView.as_view(), name='account-options'),   # <pk>/보다 먼저
+    path('accounts/<int:pk>/', AccountDetailView.as_view(), name='account-detail'),
+    path('accounts/<int:pk>/set-password/', AccountSetPasswordView.as_view(), name='account-set-password'),
+    path('memberships/', MembershipListCreateView.as_view(), name='membership-list'),
+    path('memberships/<int:pk>/', MembershipDetailView.as_view(), name='membership-detail'),
     path('report/', ReportView.as_view(), name='report'),
     path('visits/stats/', VisitStatsView.as_view(), name='visit-stats'),
     path('drug-stats/', DrugStatsView.as_view(), name='drug-stats'),

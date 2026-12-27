@@ -30,7 +30,8 @@ from clinic.models import (
 from clinic.permissions import DOCTOR_ROLES
 
 from . import mfds
-from .permissions import IsSuperUser
+from .accounts import MissionEditSerializer
+from .permissions import IsStaffOrSuperUser, IsSuperUser
 from .serializers import (
     DrugCategory1Serializer, DrugCategory2Serializer, DrugSerializer, DrugBatchSerializer,
     MissionSerializer, MissionStockSerializer, StockAdjustmentSerializer, return_to_warehouse,
@@ -117,10 +118,17 @@ class ProtectedDeleteMixin:
 # 미션 탭
 # =====================================================
 
-class MissionListView(generics.ListAPIView):
-    """관리자 - 미션 탭 목록. 진행중인 미션 먼저, 이후 최신순"""
-    serializer_class = MissionSerializer
-    permission_classes = [IsSuperUser]
+class MissionListView(generics.ListCreateAPIView):
+    """
+    GET 관리자 화면 미션 칩 목록(스태프 이상) - 진행중인 미션 먼저, 이후 최신순
+    POST 미션 추가(최상위만, [계정] 탭) - 수정·삭제는 accounts.MissionDetailView
+    """
+
+    def get_serializer_class(self):
+        return MissionEditSerializer if self.request.method == 'POST' else MissionSerializer
+
+    def get_permissions(self):
+        return [IsSuperUser()] if self.request.method == 'POST' else [IsStaffOrSuperUser()]
 
     def get_queryset(self):
         today = timezone.localdate()
@@ -140,21 +148,21 @@ class MissionListView(generics.ListAPIView):
 class DrugCategory1ViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
     queryset = DrugCategory1.objects.order_by('name')
     serializer_class = DrugCategory1Serializer
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
     protected_message = '이 분류를 쓰는 약품이 있어 삭제할 수 없습니다. 약품의 분류를 먼저 바꾸세요.'
 
 
 class DrugCategory2ViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
     queryset = DrugCategory2.objects.order_by('name')
     serializer_class = DrugCategory2Serializer
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
     protected_message = '이 세부 분류를 쓰는 약품이 있어 삭제할 수 없습니다. 약품의 분류를 먼저 바꾸세요.'
 
 
 class DrugViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
     """약품 (?search= 이름·성분, ?cat1=, ?cat2=)"""
     serializer_class = DrugSerializer
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
     protected_message = '입고 배치나 처방에 쓰인 약품이라 삭제할 수 없습니다.'
 
     def get_queryset(self):
@@ -223,7 +231,7 @@ class DrugViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
 class DrugBatchViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
     """창고 배치 (?drug=, ?search= 약 이름·성분), 약 이름·유통기한 순"""
     serializer_class = DrugBatchSerializer
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
     protected_message = '미션에 배분된 배치라 삭제할 수 없습니다. 미션 재고에서 배분을 먼저 지우세요.'
 
     def perform_destroy(self, instance):
@@ -265,7 +273,7 @@ class DrugBatchViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
 class MissionStockViewSet(viewsets.ModelViewSet):
     """미션 재고 (?mission= 필수에 가깝게 씀, ?search=), 약 이름·유통기한 순. used_qty = 실제로 수령된 양"""
     serializer_class = MissionStockSerializer
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get_queryset(self):
         qs = (
@@ -370,7 +378,7 @@ class MissionStockViewSet(viewsets.ModelViewSet):
 class StockAdjustmentListView(generics.ListAPIView):
     """보정 이력 (?drugbatch= 또는 ?mission_stock=), 최신순"""
     serializer_class = StockAdjustmentSerializer
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get_queryset(self):
         params = self.request.query_params
@@ -388,7 +396,7 @@ class StockAdjustmentListView(generics.ListAPIView):
 
 class DrugInfoStatusView(APIView):
     """[약 정보 찾기]를 쓸 수 있는지 - 인증키가 설정됐는지만 본다(인터넷 연결은 찾을 때 확인)"""
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get(self, request):
         return Response({'enabled': mfds.is_enabled()})
@@ -396,7 +404,7 @@ class DrugInfoStatusView(APIView):
 
 class DrugInfoSearchView(APIView):
     """품목명으로 식약처 허가 품목 찾기 (?q=) → 최대 20개. 인터넷이 없으면 503 + 안내 문구"""
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get(self, request):
         query = request.query_params.get('q', '').strip()
@@ -413,7 +421,7 @@ class DrugInfoMatchView(APIView):
     우리 약 하나(?drug=<id>)에 맞는 식약처 품목 후보 - [식약처에서 한꺼번에 찾기]가 약마다 부른다.
     {drug_id, query, status: exact|likely|multiple|none, candidates, best}
     """
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get(self, request):
         drug = get_object_or_404(Drug, pk=request.query_params.get('drug') or 0)
@@ -425,7 +433,7 @@ class DrugInfoMatchView(APIView):
 
 class DrugInfoDetailView(APIView):
     """식약처 품목 하나의 상세 → 성분·용법·주성분 코드 등 약품 칸에 넣을 값 + 참고 정보"""
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get(self, request, item_seq):
         try:
@@ -1035,7 +1043,7 @@ def compute_report(mission, visit_date=None):
 
 class ReportView(APIView):
     """통계 탭 한 장 보고서 (?mission=&date=) - date 없으면 미션 전체, 있으면 그날 기준 (전부 진료 완료 기준)"""
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get(self, request):
         return Response(compute_report(get_mission_param(request), parse_report_date(request)))
@@ -1043,7 +1051,7 @@ class ReportView(APIView):
 
 class SurgeryStatsView(APIView):
     """수술 통계 (?mission=) - 수술 리스트(예전 OP list 양식 칸) · 날짜별 · 수술명별 · 집도의별"""
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get(self, request):
         return Response(compute_surgery_stats(get_mission_param(request)))
@@ -1054,7 +1062,7 @@ class VisitStatsView(APIView):
     환자 통계 (?mission=) - 소아/성인 × 성별 × 진료과별 환자 수, 전체 방문 수·실제 환자 수
     + daily(날짜별 등록·진료 완료·약 수령) + doctors(의사별 진료 수·진료과별)
     """
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get(self, request):
         mission = get_mission_param(request)
@@ -1069,7 +1077,7 @@ class VisitStatsView(APIView):
 
 class DrugStatsView(APIView):
     """약 통계 (?mission=) - 분류별·진료과별 사용량, 다음 미션 준비표"""
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get(self, request):
         return Response(compute_drug_stats(get_mission_param(request)))
@@ -1257,7 +1265,7 @@ def add_surgery_sheets(wb, mission, stats):
 
 class SurgeryListExportView(APIView):
     """수술 리스트만 엑셀로 (?mission=) - 예전 종이 양식 그대로 '수술 일자별'·'수술 전체'·'수술 통계' 시트"""
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get(self, request):
         mission = get_mission_param(request)
@@ -1273,7 +1281,7 @@ class SurgeryListExportView(APIView):
 
 class MissionStockExportView(APIView):
     """미션 엑셀 (?mission=) - 환자 통계·약 분류별·진료과별·다음 미션 준비표·(수술이 있으면) 수술 시트 + 분류별 미션 재고"""
-    permission_classes = [IsSuperUser]
+    permission_classes = [IsStaffOrSuperUser]
 
     def get(self, request):
         mission = get_mission_param(request)

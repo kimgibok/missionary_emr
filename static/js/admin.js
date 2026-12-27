@@ -12,7 +12,12 @@
 
 const TAB_KEY = 'admin_tab';            // 마지막으로 본 탭 (localStorage)
 const MISSION_KEY = 'admin_mission';    // 마지막으로 고른 미션 id (localStorage)
-const TABS = ['stats', 'mission-stock', 'warehouse', 'drugs', 'settings'];
+// 스태프(최상위 아님)는 계정·설정 탭이 없다 - 서버도 그 API는 403 (화면에서 숨기는 건 편의일 뿐)
+const IS_SUPERUSER = localStorage.getItem('is_superuser') === 'true';
+const SUPERUSER_TABS = ['accounts', 'settings'];
+const TABS = ['stats', 'mission-stock', 'warehouse', 'drugs', 'accounts', 'settings']
+    .filter((t) => IS_SUPERUSER || !SUPERUSER_TABS.includes(t));
+document.querySelectorAll('#main-tabs [data-superuser]').forEach((btn) => { btn.hidden = !IS_SUPERUSER; });
 const MISSION_TABS = ['stats', 'mission-stock'];   // 미션을 골라서 보는 탭
 
 // 탭이 열리거나 미션이 바뀔 때 부르는 함수 - 단계마다 채운다 { 탭: (mission) => {...} }
@@ -50,7 +55,7 @@ function missionChipHtml(m) {
 
 function renderMissionChips() {
     byId('mission-chips').innerHTML = missions.length === 0
-        ? '<p class="empty-text">미션이 없습니다. Django admin에서 미션을 먼저 만드세요.</p>'
+        ? `<p class="empty-text">미션이 없습니다. ${IS_SUPERUSER ? '[계정] 탭에서 미션을 먼저 만드세요.' : '최상위 관리자에게 미션을 만들어 달라고 하세요.'}</p>`
         : missions.map(missionChipHtml).join('');
 }
 
@@ -95,7 +100,7 @@ function showTab(tab) {
         btn.classList.toggle('active', on);
         btn.setAttribute('aria-selected', String(on));
     });
-    TABS.forEach((t) => { byId(`tab-${t}`).hidden = t !== activeTab; });
+    document.querySelectorAll('.tab-panel[id^="tab-"]').forEach((panel) => { panel.hidden = panel.id !== `tab-${activeTab}`; });
     byId('mission-bar').hidden = !MISSION_TABS.includes(activeTab);
     loadActiveTab();
 }
@@ -2413,6 +2418,475 @@ byId('lock-list').addEventListener('click', async (e) => {
 TAB_LOADERS.settings = () => {
     loadSiteConfig();
     loadLoginLocks();
+};
+
+
+// =====================================================
+// 7. 계정 탭 (최상위만) - 계정 · 미션 · 팀원
+// =====================================================
+
+const LEVEL_LABELS = { none: '현장만', staff: '스태프', superuser: '최상위' };
+const MEMBER_MISSION_KEY = 'admin_member_mission';   // 팀원 카드에서 마지막으로 고른 미션
+
+let accountList = [];
+let accountOptions = null;      // { roles, departments } - 한 번만 받는다
+let memberList = [];
+
+function levelOptionsHtml(selected) {
+    return Object.entries(LEVEL_LABELS).map(([value, label]) =>
+        `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`).join('');
+}
+
+function departmentOptionsHtml(selected) {
+    return '<option value="">없음</option>' + accountOptions.departments.map((d) =>
+        `<option value="${d.id}"${d.id === selected ? ' selected' : ''}>${escapeHtml(d.name)}</option>`).join('');
+}
+
+// ----- 계정 목록 -----
+
+function accountRowHtml(a) {
+    const missionsText = a.missions.slice(0, 2).map((m) => `${m.country} ${m.role}`).join(', ')
+        + (a.missions.length > 2 ? ` 외 ${a.missions.length - 2}` : '');
+    const sub = [
+        a.department_code,
+        missionsText || '미션 없음',
+        a.last_login ? `마지막 로그인 ${a.last_login}` : '로그인 기록 없음',
+    ].filter(Boolean).join(' · ');
+    const tags = [
+        a.level !== 'none' ? `<span class="doctor-tag">${LEVEL_LABELS[a.level]}</span>` : '',
+        a.is_active ? '' : '<span class="doctor-tag dressing-tag">사용 중지</span>',
+    ].join('');
+    return `
+        <div class="admin-row${a.is_active ? '' : ' is-inactive'}" data-id="${a.id}">
+            <span class="admin-row-main">
+                <span class="admin-row-title">${escapeHtml(a.name)} · ${escapeHtml(a.username)}</span>
+                <span class="admin-row-sub">${escapeHtml(sub)}</span>
+            </span>
+            <span class="admin-row-tags">${tags}</span>
+            <span class="admin-row-actions">
+                <button type="button" class="btn-secondary btn-small" data-action="edit">수정</button>
+                <button type="button" class="btn-secondary btn-small" data-action="password">비밀번호</button>
+            </span>
+        </div>`;
+}
+
+function renderAccounts() {
+    const q = byId('account-search').value.trim().toLowerCase();
+    const rows = accountList.filter((a) => !q || a.name.toLowerCase().includes(q) || a.username.toLowerCase().includes(q));
+    const active = accountList.filter((a) => a.is_active).length;
+    byId('account-count').textContent = `사용 중 ${active}명${accountList.length > active ? ` · 사용 중지 ${accountList.length - active}명` : ''}`;
+    byId('account-list').innerHTML = rows.length === 0
+        ? '<p class="empty-text">계정이 없습니다.</p>'
+        : rows.map(accountRowHtml).join('');
+}
+
+async function loadAccounts() {
+    try {
+        accountList = await apiFetch('/manage/accounts/');
+        renderAccounts();
+        renderMemberAddRow();
+    } catch (err) {
+        byId('account-list').innerHTML = `<p class="empty-text is-error">${escapeHtml(err.message)}</p>`;
+    }
+}
+
+byId('account-search').addEventListener('input', renderAccounts);
+
+byId('account-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const account = accountList.find((a) => a.id === Number(btn.closest('.admin-row').dataset.id));
+    if (!account) return;
+    if (btn.dataset.action === 'edit') openAccountModal(account);
+    else openAccountPasswordModal(account);
+});
+
+byId('account-add-btn').addEventListener('click', () => openAccountModal());
+
+// ----- 계정 추가·수정 모달 -----
+
+function openAccountModal(account = null) {
+    const isMe = account && account.username === localStorage.getItem('username');
+    const idField = account
+        ? `<p class="modal-note">아이디: <strong>${escapeHtml(account.username)}</strong> (아이디는 바꿀 수 없습니다)</p>`
+        : `<label class="field-label" for="am-username">아이디 *</label>
+           <input class="field-input" type="text" id="am-username" maxlength="150" autocomplete="off" autocapitalize="off" spellcheck="false">`;
+    const passwordFields = account ? '' : `
+        <div class="form-grid">
+            <div>
+                <label class="field-label" for="am-password">처음 비밀번호 *</label>
+                <input class="field-input" type="password" id="am-password" autocomplete="new-password">
+            </div>
+            <div>
+                <label class="field-label" for="am-password2">한 번 더 *</label>
+                <input class="field-input" type="password" id="am-password2" autocomplete="new-password">
+            </div>
+        </div>
+        <p class="modal-note">8자 이상, 숫자만이거나 너무 흔한 비밀번호는 안 됩니다. 본인이 로그인한 뒤 계정 창의 [비밀번호 바꾸기]로 바꿀 수 있어요.</p>`;
+    const activeField = account ? `
+        <div class="toggle-row">
+            <label class="toggle"><input type="checkbox" id="am-active"${account.is_active ? ' checked' : ''}>
+            <span>사용 중 (끄면 로그인할 수 없고, 지금 로그인도 바로 끊깁니다)</span></label>
+        </div>` : '';
+    openModal({
+        title: account ? '계정 수정' : '계정 추가',
+        bodyHtml: `
+            ${idField}
+            <div class="form-grid">
+                <div>
+                    <label class="field-label" for="am-name">이름 *</label>
+                    <input class="field-input" type="text" id="am-name" maxlength="50" value="${escapeHtml(account ? account.name : '')}">
+                </div>
+                <div>
+                    <label class="field-label" for="am-dept">전문과 (의사만, 참고용)</label>
+                    <select class="field-input" id="am-dept">${departmentOptionsHtml(account ? account.primary_department : null)}</select>
+                </div>
+                <div>
+                    <label class="field-label" for="am-level">권한</label>
+                    <select class="field-input" id="am-level">${levelOptionsHtml(account ? account.level : 'none')}</select>
+                </div>
+            </div>
+            ${passwordFields}
+            ${activeField}
+            ${isMe ? '<p class="modal-note">내 계정은 최상위 권한을 내리거나 사용 중지할 수 없습니다.</p>' : ''}
+            <p class="error-message" id="am-error"></p>`,
+        confirmLabel: account ? '저장' : '추가',
+        onConfirm: () => { saveAccount(account); return false; },
+        wide: true,
+    });
+    byId(account ? 'am-name' : 'am-username').focus();
+}
+
+async function saveAccount(account) {
+    if (isBusy) return;
+    const errorEl = byId('am-error');
+    errorEl.textContent = '';
+    const body = {
+        name: byId('am-name').value.trim(),
+        primary_department: byId('am-dept').value ? Number(byId('am-dept').value) : null,
+        level: byId('am-level').value,
+    };
+    if (!body.name) {
+        errorEl.textContent = '이름을 입력하세요.';
+        return;
+    }
+    if (account) {
+        body.is_active = byId('am-active').checked;
+    } else {
+        body.username = byId('am-username').value.trim();
+        body.password = byId('am-password').value;
+        if (!body.username || !body.password) {
+            errorEl.textContent = '아이디와 처음 비밀번호를 입력하세요.';
+            return;
+        }
+        if (body.password !== byId('am-password2').value) {
+            errorEl.textContent = '비밀번호 두 칸이 다릅니다.';
+            return;
+        }
+    }
+    isBusy = true;
+    try {
+        await apiFetch(account ? `/manage/accounts/${account.id}/` : '/manage/accounts/', {
+            method: account ? 'PATCH' : 'POST',
+            body: JSON.stringify(body),
+        });
+        closeModal();
+        showToast(account ? `${body.name} 계정을 저장했습니다.` : `${body.name}(${body.username}) 계정을 만들었습니다.`);
+        loadAccounts();
+    } catch (err) {
+        errorEl.textContent = err.message;
+    } finally {
+        isBusy = false;
+    }
+}
+
+// ----- 관리자가 비밀번호 새로 정해 주기 (잊어버렸을 때) -----
+
+function openAccountPasswordModal(account) {
+    openModal({
+        title: `비밀번호 새로 정하기 - ${account.name}`,
+        bodyHtml: `
+            <label class="field-label" for="ap-new">새 비밀번호</label>
+            <input class="field-input" type="password" id="ap-new" autocomplete="new-password">
+            <label class="field-label" for="ap-new2">한 번 더</label>
+            <input class="field-input" type="password" id="ap-new2" autocomplete="new-password">
+            <p class="modal-note">바꾸면 이 계정의 지금 로그인이 끊기고 로그인 잠금도 풀립니다. 새 비밀번호는 본인에게 직접 알려 주세요.</p>
+            <p class="error-message" id="ap-error"></p>`,
+        confirmLabel: '바꾸기',
+        onConfirm: () => { saveAccountPassword(account); return false; },
+    });
+    byId('ap-new').focus();
+}
+
+async function saveAccountPassword(account) {
+    if (isBusy) return;
+    const errorEl = byId('ap-error');
+    const password = byId('ap-new').value;
+    errorEl.textContent = '';
+    if (!password) {
+        errorEl.textContent = '새 비밀번호를 입력하세요.';
+        return;
+    }
+    if (password !== byId('ap-new2').value) {
+        errorEl.textContent = '두 칸이 다릅니다.';
+        return;
+    }
+    isBusy = true;
+    try {
+        await apiFetch(`/manage/accounts/${account.id}/set-password/`, { method: 'POST', body: JSON.stringify({ password }) });
+        closeModal();
+        showToast(`${account.name}의 비밀번호를 바꿨습니다.`);
+    } catch (err) {
+        errorEl.textContent = err.message;
+    } finally {
+        isBusy = false;
+    }
+}
+
+// ----- 미션 (추가 · 장소·기간 수정 · 삭제) -----
+
+function memberMission() {
+    return missions.find((m) => m.id === Number(byId('member-mission').value)) || null;
+}
+
+function renderMemberMissionSelect() {
+    const savedId = Number(localStorage.getItem(MEMBER_MISSION_KEY)) || (currentMission && currentMission.id);
+    const selected = missions.find((m) => m.id === savedId) || missions[0];
+    byId('member-mission').innerHTML = missions.length === 0
+        ? '<option value="">미션이 없습니다 - [+ 미션 추가]</option>'
+        : missions.map((m) => `<option value="${m.id}"${selected && m.id === selected.id ? ' selected' : ''}>`
+            + `${escapeHtml(m.country)} (${missionPeriodLabel(m)})${m.is_active ? ' · 진행중' : ''}</option>`).join('');
+    byId('mission-edit-btn').disabled = missions.length === 0;
+    byId('mission-delete-btn').disabled = missions.length === 0;
+}
+
+function openMissionModal(mission = null) {
+    openModal({
+        title: mission ? '미션 장소·기간 수정' : '미션 추가',
+        bodyHtml: `
+            <label class="field-label" for="mm-country">장소(나라) *</label>
+            <input class="field-input" type="text" id="mm-country" maxlength="100" placeholder="예: 마다가스카르" value="${escapeHtml(mission ? mission.country : '')}">
+            <div class="form-grid">
+                <div>
+                    <label class="field-label" for="mm-start">시작 *</label>
+                    <input class="field-input" type="date" id="mm-start" value="${mission ? mission.start_date : ''}">
+                </div>
+                <div>
+                    <label class="field-label" for="mm-end">끝 *</label>
+                    <input class="field-input" type="date" id="mm-end" value="${mission ? mission.end_date : ''}">
+                </div>
+            </div>
+            <p class="modal-note">오늘이 이 기간 안이면 '진행 중인 미션'이 되어, 팀원이 로그인하면 이 미션 화면으로 갑니다.</p>
+            <p class="error-message" id="mm-error"></p>`,
+        confirmLabel: mission ? '저장' : '추가',
+        onConfirm: () => { saveMission(mission); return false; },
+    });
+    byId('mm-country').focus();
+}
+
+async function saveMission(mission) {
+    if (isBusy) return;
+    const errorEl = byId('mm-error');
+    const body = { country: byId('mm-country').value.trim(), start_date: byId('mm-start').value, end_date: byId('mm-end').value };
+    errorEl.textContent = '';
+    if (!body.country || !body.start_date || !body.end_date) {
+        errorEl.textContent = '장소와 시작·끝 날짜를 입력하세요.';
+        return;
+    }
+    isBusy = true;
+    try {
+        const saved = await apiFetch(mission ? `/manage/missions/${mission.id}/` : '/manage/missions/', {
+            method: mission ? 'PATCH' : 'POST',
+            body: JSON.stringify(body),
+        });
+        closeModal();
+        showToast(mission ? '미션을 저장했습니다.' : `${saved.country} 미션을 만들었습니다. 이제 팀원을 넣으세요.`);
+        localStorage.setItem(MEMBER_MISSION_KEY, String(saved.id));
+        await loadMissions();
+        renderMemberMissionSelect();
+        loadMembers();
+    } catch (err) {
+        errorEl.textContent = err.message;
+    } finally {
+        isBusy = false;
+    }
+}
+
+byId('mission-add-btn').addEventListener('click', () => openMissionModal());
+byId('mission-edit-btn').addEventListener('click', () => {
+    const m = memberMission();
+    if (m) openMissionModal(m);
+});
+byId('mission-delete-btn').addEventListener('click', () => {
+    const m = memberMission();
+    if (!m) return;
+    confirmDelete({
+        title: '미션 삭제',
+        name: `${m.country} (${missionPeriodLabel(m)}) 미션`,
+        path: `/manage/missions/${m.id}/`,
+        onDone: async () => {
+            localStorage.removeItem(MEMBER_MISSION_KEY);
+            await loadMissions();
+            renderMemberMissionSelect();
+            loadMembers();
+        },
+    });
+});
+
+byId('member-mission').addEventListener('change', () => {
+    localStorage.setItem(MEMBER_MISSION_KEY, byId('member-mission').value);
+    loadMembers();
+});
+
+// ----- 팀원 (이 미션에서 누가 어떤 역할인지) -----
+
+function roleOptionsHtml(selected) {
+    return accountOptions.roles.map((r) =>
+        `<option value="${r.id}"${r.id === selected ? ' selected' : ''}>${escapeHtml(r.name)}</option>`).join('');
+}
+
+// 넣을 계정 = 사용 중이고 아직 이 미션 팀원이 아닌 계정
+function renderMemberAddRow() {
+    if (!accountOptions) return;
+    const inMission = new Set(memberList.map((m) => m.user));
+    const candidates = accountList.filter((a) => a.is_active && !inMission.has(a.id));
+    byId('member-user').innerHTML = '<option value="">넣을 계정 고르기</option>' + candidates.map((a) =>
+        `<option value="${a.id}">${escapeHtml(a.name)} · ${escapeHtml(a.username)}${a.department_code ? ` (${escapeHtml(a.department_code)})` : ''}</option>`).join('');
+    if (!byId('member-role').options.length) byId('member-role').innerHTML = roleOptionsHtml(null);
+    byId('member-add-btn').disabled = !memberMission();
+}
+
+function memberRowHtml(m) {
+    const tags = [
+        m.has_records ? '<span class="doctor-tag" title="이 미션에서 의사로 배정받은 기록이 있습니다">진료 기록 있음</span>' : '',
+        m.user_active ? '' : '<span class="doctor-tag dressing-tag">사용 중지</span>',
+    ].join('');
+    const locked = m.has_records ? ' disabled title="진료 기록이 있어 바꿀 수 없습니다"' : '';
+    return `
+        <div class="admin-row" data-id="${m.id}">
+            <span class="admin-row-main">
+                <span class="admin-row-title">${escapeHtml(m.user_name)} · ${escapeHtml(m.username)}</span>
+                <span class="admin-row-sub">${escapeHtml(m.role_name)}</span>
+            </span>
+            <span class="admin-row-tags">${tags}</span>
+            <span class="admin-row-actions">
+                <button type="button" class="btn-secondary btn-small" data-action="role"${locked}>역할 바꾸기</button>
+                <button type="button" class="row-delete" data-action="remove"${locked}>빼기</button>
+            </span>
+        </div>`;
+}
+
+async function loadMembers() {
+    const mission = memberMission();
+    if (!mission) {
+        memberList = [];
+        byId('member-list').innerHTML = '<p class="empty-text">미션을 먼저 만드세요.</p>';
+        renderMemberAddRow();
+        return;
+    }
+    try {
+        memberList = await apiFetch(`/manage/memberships/?mission=${mission.id}`);
+        const counts = {};
+        memberList.forEach((m) => { counts[m.role_name] = (counts[m.role_name] || 0) + 1; });
+        const summary = Object.entries(counts).map(([role, n]) => `${role} ${n}`).join(' · ');
+        byId('member-list').innerHTML = memberList.length === 0
+            ? '<p class="empty-text">아직 팀원이 없습니다. 위에서 계정과 역할을 골라 넣으세요.</p>'
+            : `<p class="modal-note">${memberList.length}명 · ${escapeHtml(summary)}</p>` + memberList.map(memberRowHtml).join('');
+        renderMemberAddRow();
+    } catch (err) {
+        byId('member-list').innerHTML = `<p class="empty-text is-error">${escapeHtml(err.message)}</p>`;
+    }
+}
+
+byId('member-add-btn').addEventListener('click', async () => {
+    const mission = memberMission();
+    const user = Number(byId('member-user').value);
+    if (!mission || isBusy) return;
+    if (!user) {
+        showToast('넣을 계정을 고르세요.', true);
+        return;
+    }
+    isBusy = true;
+    try {
+        await apiFetch('/manage/memberships/', {
+            method: 'POST',
+            body: JSON.stringify({ mission: mission.id, user, role: Number(byId('member-role').value) }),
+        });
+        showToast('팀원을 넣었습니다.');
+        await loadMembers();
+        loadAccounts();     // 계정 목록의 '미션' 글자도 바뀐다
+    } catch (err) {
+        showToast(err.message, true);
+    } finally {
+        isBusy = false;
+    }
+});
+
+byId('member-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn || btn.disabled) return;
+    const member = memberList.find((m) => m.id === Number(btn.closest('.admin-row').dataset.id));
+    if (!member) return;
+    if (btn.dataset.action === 'role') {
+        openModal({
+            title: `역할 바꾸기 - ${member.user_name}`,
+            bodyHtml: `
+                <label class="field-label" for="mr-role">역할</label>
+                <select class="field-input" id="mr-role">${roleOptionsHtml(member.role)}</select>
+                <p class="error-message" id="mr-error"></p>`,
+            confirmLabel: '저장',
+            onConfirm: () => { saveMemberRole(member); return false; },
+        });
+    } else {
+        openModal({
+            title: '팀원에서 빼기',
+            bodyHtml: `<p class="modal-note">${escapeHtml(member.user_name)}(${escapeHtml(member.role_name)})을(를) 이 미션 팀원에서 뺍니다. 계정은 그대로 남아요.</p>`,
+            confirmLabel: '빼기',
+            onConfirm: () => {
+                (async () => {
+                    try {
+                        await apiFetch(`/manage/memberships/${member.id}/`, { method: 'DELETE' });
+                        showToast(`${member.user_name}을(를) 팀원에서 뺐습니다.`);
+                        await loadMembers();
+                        loadAccounts();
+                    } catch (err) {
+                        showToast(err.message, true);
+                    }
+                })();
+            },
+        });
+    }
+});
+
+async function saveMemberRole(member) {
+    if (isBusy) return;
+    isBusy = true;
+    try {
+        await apiFetch(`/manage/memberships/${member.id}/`, {
+            method: 'PATCH',
+            body: JSON.stringify({ role: Number(byId('mr-role').value) }),
+        });
+        closeModal();
+        showToast('역할을 바꿨습니다.');
+        await loadMembers();
+        loadAccounts();
+    } catch (err) {
+        byId('mr-error').textContent = err.message;
+    } finally {
+        isBusy = false;
+    }
+}
+
+TAB_LOADERS.accounts = async () => {
+    try {
+        if (!accountOptions) accountOptions = await apiFetch('/manage/accounts/options/');
+    } catch (err) {
+        byId('account-list').innerHTML = `<p class="empty-text is-error">${escapeHtml(err.message)}</p>`;
+        return;
+    }
+    renderMemberMissionSelect();
+    await loadAccounts();
+    loadMembers();
 };
 
 
