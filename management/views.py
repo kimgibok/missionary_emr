@@ -1,4 +1,5 @@
 import re
+from datetime import date
 from io import BytesIO
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, available_timezones
@@ -795,6 +796,202 @@ def compute_surgery_stats(mission):
             'days': sum(1 for d in days if d['surgeries'] > 0),
         },
     }
+
+
+# ----- 한 장 보고서 (통계 탭) -----
+
+# 보고서 연령 구간: 소아 0–19 / 성인 20–64 / 노년 65+ (나이 = 방문연도 − 출생연도)
+REPORT_AGE_GROUPS = [
+    {'key': 'child', 'label': '소아', 'range': '0–19세'},
+    {'key': 'adult', 'label': '성인', 'range': '20–64세'},
+    {'key': 'elder', 'label': '노년', 'range': '65세 이상'},
+]
+
+
+def report_age_group(visit_date, birth_year):
+    age = visit_date.year - birth_year
+    if age <= 19:
+        return 'child'
+    return 'adult' if age <= 64 else 'elder'
+
+
+def parse_report_date(request):
+    """?date=YYYY-MM-DD (없으면 None = 미션 전체)"""
+    value = request.query_params.get('date', '')
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ValidationError({'detail': 'date는 YYYY-MM-DD 형식이어야 합니다.'})
+
+
+def compute_report(mission, visit_date=None):
+    """
+    통계 탭 한 장 보고서 - 전부 **진료 완료** 기준(진료 완료된 배정의 처방이 있는 방문).
+    연인원 = 진료한 방문 수(같은 사람이 이틀 오면 2), 실인원 = 중복을 뺀 환자 수.
+    visit_date를 주면 숫자·연령·진료과·의사·수술이 그날 기준. daily(날짜별)는 늘 미션 전체(고른 날은 화면에서 표시).
+    """
+    group_keys = [g['key'] for g in REPORT_AGE_GROUPS]
+
+    def empty_groups():
+        return {k: 0 for k in group_keys}
+
+    rows = (
+        Prescription.objects.filter(visit_department__visit__mission=mission, visit_department__is_done=True)
+        .values(
+            visit_id=F('visit_department__visit_id'),
+            visit_date=F('visit_department__visit__visit_date'),
+            patient_id=F('visit_department__visit__patient_id'),
+            sex=F('visit_department__visit__patient__sex'),
+            birth_year=F('visit_department__visit__patient__birth_year'),
+            dept_name=F('department__name'),
+            doctor_id=F('visit_department__user_id'),
+        )
+        .distinct()
+    )
+
+    visits = {}         # 방문 id → {date, patient, group, sex} (미션 전체)
+    dept_visits = {}    # 진료과 → {방문 id} (고른 범위)
+    doctor_visits = {}  # 의사 id → {'visits': {방문 id}, 'departments': {과: {방문 id}}} (고른 범위)
+    for r in rows:
+        visits.setdefault(r['visit_id'], {
+            'date': r['visit_date'], 'patient': r['patient_id'], 'sex': r['sex'],
+            'group': report_age_group(r['visit_date'], r['birth_year']),
+        })
+        if visit_date is not None and r['visit_date'] != visit_date:
+            continue
+        dept_visits.setdefault(r['dept_name'], set()).add(r['visit_id'])
+        doc = doctor_visits.setdefault(r['doctor_id'], {'visits': set(), 'departments': {}})
+        doc['visits'].add(r['visit_id'])
+        doc['departments'].setdefault(r['dept_name'], set()).add(r['visit_id'])
+
+    # ----- 날짜별 (미션 전체) -----
+    daily = {}
+    for v in visits.values():
+        day = daily.setdefault(v['date'], {'date': v['date'], 'visits': 0, 'male': 0, 'female': 0, **empty_groups()})
+        day['visits'] += 1
+        day[v['group']] += 1
+        day['male' if v['sex'] == 'M' else 'female'] += 1
+    daily_rows = [daily[d] for d in sorted(daily)]
+
+    scope = {vid: v for vid, v in visits.items() if visit_date is None or v['date'] == visit_date}
+
+    # ----- 핵심 숫자 -----
+    prev_visits = None
+    if visit_date is not None:
+        earlier = [d for d in daily_rows if d['date'] < visit_date]
+        prev_visits = earlier[-1]['visits'] if earlier else None
+    days_worked = len(daily_rows)
+    totals = {
+        'visits': len(scope),
+        'patients': len({v['patient'] for v in scope.values()}),
+        'daily_avg': round(len(visits) / days_worked, 1) if days_worked else 0,
+        'prev_visits': prev_visits,     # 고른 날의 전 진료일 연인원 (전체 기간이면 None)
+    }
+
+    # ----- 연령 · 성별 -----
+    age_sex = {k: {'M': 0, 'F': 0} for k in group_keys}
+    for v in scope.values():
+        age_sex[v['group']][v['sex']] += 1
+    age_sex_rows = [
+        {**g, 'male': age_sex[g['key']]['M'], 'female': age_sex[g['key']]['F'],
+         'total': age_sex[g['key']]['M'] + age_sex[g['key']]['F']}
+        for g in REPORT_AGE_GROUPS
+    ]
+
+    # ----- 진료과별 (두 과를 본 방문은 각 과에 1명) -----
+    departments = []
+    for name, ids in dept_visits.items():
+        row = {'name': name, 'total': len(ids), **empty_groups()}
+        for vid in ids:
+            row[visits[vid]['group']] += 1
+        departments.append(row)
+    departments.sort(key=lambda r: (-r['total'], r['name']))
+
+    # ----- 의사별 (이번 미션 진료팀·수술팀, 0명 포함) -----
+    doctors = {}
+    for m in (
+        MissionMembership.objects.filter(mission=mission, role__name__in=DOCTOR_ROLES)
+        .select_related('user__primary_department', 'role')
+    ):
+        doctors[m.user_id] = {
+            'doctor_id': m.user_id,
+            'name': m.user.name or m.user.username,
+            'department_code': m.user.primary_department.name if m.user.primary_department else None,
+            'is_surgeon': m.role.name == '수술팀',
+            'patients': 0, 'departments': [], 'surgeries': 0, 'dressings': 0, **empty_groups(),
+        }
+    others = set()      # 진료팀·수술팀이 아닌 계정(관리자 테스트 등)이 본 방문
+    for doctor_id, doc in doctor_visits.items():
+        if doctor_id not in doctors:
+            others |= doc['visits']
+            continue
+        d = doctors[doctor_id]
+        d['patients'] = len(doc['visits'])
+        for vid in doc['visits']:
+            d[visits[vid]['group']] += 1
+        d['departments'] = sorted(
+            ({'name': name, 'count': len(ids)} for name, ids in doc['departments'].items()),
+            key=lambda x: (-x['count'], x['name']),
+        )
+
+    # ----- 수술 (수술 기록 기준 - 완료 전 기록도 넣는다, 수술 통계와 같음) -----
+    records = SurgeryRecord.objects.filter(visit_department__visit__mission=mission)
+    if visit_date is not None:
+        records = records.filter(visit_department__visit__visit_date=visit_date)
+    surgery = {'surgeries': 0, 'dressings': 0, 'patients': 0, 'by_procedure': []}
+    by_procedure, surgery_patients = {}, set()
+    for r in records.values('kind', 'procedure', 'surgeon_id', patient_id=F('visit_department__visit__patient_id')):
+        is_surgery = r['kind'] == SurgeryRecord.Kind.SURGERY
+        if r['surgeon_id'] in doctors:
+            doctors[r['surgeon_id']]['surgeries' if is_surgery else 'dressings'] += 1
+        if not is_surgery:
+            surgery['dressings'] += 1
+            continue
+        surgery['surgeries'] += 1
+        surgery_patients.add(r['patient_id'])
+        key = r['procedure'].strip().lower()
+        by_procedure.setdefault(key, {'name': r['procedure'].strip(), 'count': 0})['count'] += 1
+    surgery['patients'] = len(surgery_patients)
+    surgery['by_procedure'] = sorted(by_procedure.values(), key=lambda x: (-x['count'], x['name'].lower()))
+
+    # ----- 개요: 참여 인원 (역할별) -----
+    roles = (
+        MissionMembership.objects.filter(mission=mission)
+        .values('role__name').annotate(c=Count('id')).order_by('-c', 'role__name')
+    )
+    staff = [{'role': r['role__name'], 'count': r['c']} for r in roles]
+
+    return {
+        'mission': {
+            'id': mission.id, 'country': mission.country,
+            'start_date': mission.start_date, 'end_date': mission.end_date,
+        },
+        'date': visit_date,
+        'days_worked': days_worked,
+        'staff': {
+            'total': sum(s['count'] for s in staff),
+            'medical': sum(s['count'] for s in staff if s['role'] in DOCTOR_ROLES),
+            'roles': staff,
+        },
+        'age_groups': REPORT_AGE_GROUPS,
+        'totals': totals,
+        'daily': daily_rows,
+        'age_sex': age_sex_rows,
+        'departments': departments,
+        'doctors': sorted(doctors.values(), key=lambda d: (d['is_surgeon'], -d['patients'], d['name'])),
+        'doctors_others': len(others),
+        'surgery': surgery,
+    }
+
+
+class ReportView(APIView):
+    """통계 탭 한 장 보고서 (?mission=&date=) - date 없으면 미션 전체, 있으면 그날 기준 (전부 진료 완료 기준)"""
+    permission_classes = [IsSuperUser]
+
+    def get(self, request):
+        return Response(compute_report(get_mission_param(request), parse_report_date(request)))
 
 
 class SurgeryStatsView(APIView):

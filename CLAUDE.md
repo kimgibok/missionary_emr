@@ -92,6 +92,7 @@ superuser는 백엔드 권한을 전부 통과하므로 nav에서 모든 역할 
 - 필수 입력은 **주호소와 의사 배정뿐**이다. 맥박 등 vitals는 전부 선택이다.
 - 목록 화면은 10초마다 자동 갱신한다(입력 중에는 갱신을 미룬다).
 - 폰에서도 쓴다. 반응형은 필수이고, 터치 영역은 최소 44px로 한다.
+- 폰에서는 위쪽이 두꺼워져 정보까지 한참 내려야 하는 모양을 피한다: 메뉴 바는 한 줄(이름·로그아웃은 계정 버튼 → 작은 창), 날짜가 많은 칩은 드롭다운으로.
 
 ## 5. 데이터 모델 핵심 (`clinic/models.py`, `accounts/models.py`)
 
@@ -161,7 +162,7 @@ superuser는 백엔드 권한을 전부 통과하므로 nav에서 모든 역할 
 | 처방약 수정 | `PATCH prescription-drugs/<pk>/` = 약국팀용(수량만 믿고 재계산 안 함), `PATCH/DELETE prescription-drugs/<pk>/clinical/` = 진료팀용(재계산됨) |
 | 조회용 | `GET departments/`, `drug-categories1/`, `drug-categories2/`, `drugs/` (진료팀 약 검색 - 정산 전·잔량 있는 이번 미션 재고가 있는 약만, 약 하나에 한 줄·잔량은 배치 합계, `?search=&cat1=&cat2=`), `drugs/categories/` (그 약들에 있는 분류 → 세부 분류 트리, 처방 화면 선택지) |
 | 약국 | `GET mission-stocks/`, `GET prescription-drugs/stats/?period=day&date= \| ?period=mission`(수령된 약만: summary·drugs + 미션 기준 runway), `GET visits/pharmacy-queue/`(오늘, 등록번호순), `GET visits/pharmacy-done/`(오늘 수령, 최신순), `GET visits/<id>/dispense-options/`, `POST visits/<id>/dispense/` `{items:[{prescription_drug, mission_stock}]}`, `POST visits/<id>/undispense/`, `POST visits/print-claim/` `{ids}` → `{claimed}` (조제 대기·조제 화면 응답에 `slip_printed_at`, `stock_issues`) |
-| 관리자 `manage/` | `GET missions/`(`is_active`), `GET visits/stats/?mission=`(진료과별 환자 수·전체 방문·실제 환자, 진료 완료 기준 + `daily` 날짜별 등록·진료 완료·약 수령·소아·성인·성별·그날 진료과별(`by_department`) + `doctors` 진료팀 멤버별 환자·처방 수·진료과별 + `doctors_others` 진료팀이 아닌 계정의 처방 건수), `GET drug-stats/?mission=`(분류별·진료과별 사용량, 다음 미션 준비표, 수령 기준), `GET mission-stocks/export/?mission=`(환자 통계·날짜별·날짜별 진료과·의사별·의사×진료과·약 분류별·진료과별·다음 미션 준비표 + `재고-분류` 시트), `GET stock-adjustments/?drugbatch=\|mission_stock=`, `GET drugs/category-tree/`(약품이 있는 분류 → 세부 분류, 개수), `GET drug-info/`(`{enabled}` 인증키 있는지) · `GET drug-info/search/?q=`(식약처 품목 찾기, 최대 20) · `GET drug-info/match/?drug=`(우리 약에 맞는 후보, `status` exact·likely·multiple·none) · `GET drug-info/<item_seq>/`(성분·용법·주성분 코드 + 참고 정보) - 인터넷이 없으면 503 + 안내, `GET drugs/export/`(약품+창고 배치 표준 양식 엑셀), `POST drugs/import/`(multipart `file`, `commit=1`이면 넣기 / 없으면 미리보기, `mfds=1`이면 식약처에서 빈 성분·용법 채우기 → `{committed, format, summary, lines, errors}`, commit인데 오류면 400), `GET/PATCH site-config/` `{time_zone}`(서버 기준 `server_today`·`server_time`·`server_wall`·`utc_offset`, 시각 글자는 서버가 현장 시간대로 만든다), 그리고 라우터 CRUD: `drug-categories1`, `drug-categories2`, `drugs`(`?search=&cat1=&cat2=`), `drug-batches`(`?drug=&search=`, `POST <id>/adjust/`), `mission-stocks`(`?mission=&search=`, `POST <id>/adjust/`, `POST <id>/settle/`, `POST settle-bulk/` `{items:[{id, donated_qty}]}` 하나라도 틀리면 전부 취소). 사용 중인 항목 삭제는 400 |
+| 관리자 `manage/` | `GET missions/`(`is_active`), `GET report/?mission=&date=`(통계 탭 한 장 보고서 - 진료 완료 기준 개요·참여 인원·연인원/실인원·하루 평균·날짜별·연령(소아 0–19/성인 20–64/노년 65+)×성별·진료과별·의사별·수술, `date`면 그날 기준), `GET visits/stats/?mission=`(진료과별 환자 수·전체 방문·실제 환자, 진료 완료 기준 + `daily` 날짜별 등록·진료 완료·약 수령·소아·성인·성별·그날 진료과별(`by_department`) + `doctors` 진료팀 멤버별 환자·처방 수·진료과별 + `doctors_others` 진료팀이 아닌 계정의 처방 건수), `GET drug-stats/?mission=`(분류별·진료과별 사용량, 다음 미션 준비표, 수령 기준), `GET mission-stocks/export/?mission=`(환자 통계·날짜별·날짜별 진료과·의사별·의사×진료과·약 분류별·진료과별·다음 미션 준비표 + `재고-분류` 시트), `GET stock-adjustments/?drugbatch=\|mission_stock=`, `GET drugs/category-tree/`(약품이 있는 분류 → 세부 분류, 개수), `GET drug-info/`(`{enabled}` 인증키 있는지) · `GET drug-info/search/?q=`(식약처 품목 찾기, 최대 20) · `GET drug-info/match/?drug=`(우리 약에 맞는 후보, `status` exact·likely·multiple·none) · `GET drug-info/<item_seq>/`(성분·용법·주성분 코드 + 참고 정보) - 인터넷이 없으면 503 + 안내, `GET drugs/export/`(약품+창고 배치 표준 양식 엑셀), `POST drugs/import/`(multipart `file`, `commit=1`이면 넣기 / 없으면 미리보기, `mfds=1`이면 식약처에서 빈 성분·용법 채우기 → `{committed, format, summary, lines, errors}`, commit인데 오류면 400), `GET/PATCH site-config/` `{time_zone}`(서버 기준 `server_today`·`server_time`·`server_wall`·`utc_offset`, 시각 글자는 서버가 현장 시간대로 만든다), 그리고 라우터 CRUD: `drug-categories1`, `drug-categories2`, `drugs`(`?search=&cat1=&cat2=`), `drug-batches`(`?drug=&search=`, `POST <id>/adjust/`), `mission-stocks`(`?mission=&search=`, `POST <id>/adjust/`, `POST <id>/settle/`, `POST settle-bulk/` `{items:[{id, donated_qty}]}` 하나라도 틀리면 전부 취소). 사용 중인 항목 삭제는 400 |
 
 권한 클래스(`clinic/permissions.py`): `IsInfoTeam`, `IsReceptionTeam`, `IsClinicalTeam`, `IsPharmacyTeam`와 조합용(`IsInfoOrReceptionTeam` 등).
 모두 `role_permission(*역할이름)` 팩토리로 만들며, **superuser는 항상 통과**한다. 역할 이름 문자열('안내팀', '접수팀', '진료팀', '약국팀')은 DB의 `Role.name`과 정확히 같아야 한다.
@@ -243,19 +244,18 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 
 ## 10. 앞으로 할 일
 
-**다음 세션 시작할 때 (2026-12-06에 멈춘 곳)**
-- 상태: PR #22~#32 머지. 12-06에 겹치는 코드 정리(`refactor/shared-helpers`) - 아래 PR이 머지됐는지 먼저 본다. 원격 브랜치는 정리하지 않고 남겨 둔다(사용자 결정).
-- 실제 DB(`db/emr.db`, 테스트용): 약품 77종, 창고 배치 86개(임시 유통기한 2099-12-31 65개 안팎), 식약처 인증키는 `config/local_settings.py`(git 제외, 대화에 적지 않는다).
-- 11-28에 한 것: 처방 저장 시 서버 확인(#29), 통계 드롭다운·날짜별 진료과·의사별·PDF(#30), 약 엑셀 내려받기·올리기(#31), 식약처 약 정보 찾기·한꺼번에 찾기·엑셀 자동 채우기(#32).
-  12-06: 접수·진료 폼 도우미와 환자정보 수정 모달, 관리자·약국 요약 칸을 `common.js`로, 엑셀 시트 글자·엑셀 응답을 한 곳으로.
-- **바로 할 일 (고르기)**
-  1. **품절 대체약 안내** - 결정은 (c)(아래 '아이디어' 항목). 선생님께 기준(함량·제형·서방정·복합제·보여줄 곳)을 여쭤본 답이 있어야 시작한다.
-     이제 `Drug.ingredient_codes`(식약처 주성분 코드)로 같은 성분을 정확히 찾을 수 있다 → 먼저 [식약처에서 한꺼번에 찾기]로 약을 연결해 두면 좋다.
-  2. **약 데이터 다듬기**(데이터 작업, 코드 없음) - [식약처에서 한꺼번에 찾기]에서 후보 여러 개(18)를 고르고, 못 찾은 8개는 [약 정보 찾기]로,
-     복합제 성분 분량·긴 용법 줄이기, 임시 유통기한은 [엑셀 내려받기] → 채우기 → [엑셀 올리기]로.
-  3. **현장 배포 준비** - `config/local_settings.py`(`DEBUG = False`, 새 `SECRET_KEY`, `ALLOWED_HOSTS`), 조제지 영수증 프린터 실기기 확인.
-  4. Django admin 재고 잠금 결정(아래 '보류 중인 개선').
-  5. **운영 시작 전 DB 새로 시작** - 테스트가 다 끝난 뒤(아래 '다음 작업' 참고).
+**다음 세션 시작할 때 (2026-12-27에 멈춘 곳)**
+- 상태: PR #22~#36 머지(수술팀 1~4단계까지). 12-27에 통계 한 장 보고서 + 폰 메뉴 바 한 줄(`feature/stats-report`) - 이 PR이 머지됐는지 먼저 본다. 원격 브랜치는 정리하지 않고 남겨 둔다(사용자 결정).
+- 실제 DB(`db/emr.db`)는 테스트용. **약 데이터는 운영 전에 새로 넣는다**(사용자 결정 2026-12-27 - 지금 약 데이터 다듬기는 안 함). 식약처 인증키는 `config/local_settings.py`(git 제외, 대화에 적지 않는다).
+- **다음 순서 (2026-12 결정)**: 테스트 배포 먼저 → 피드백 하나씩 고치기. 테스트는 B(원격 테스트 서버, 테스터 5명 이상) → A(노트북+핫스팟 리허설). 피드백은 구글폼.
+  1. **보안 1차** (인터넷에 올리기 전 필수): API 권한 표 + 권한 테스트(`tests.py`가 비어 있음), `PatientDetailView`·`VisitVitalsUpdateView`에 미션 범위 제한 없음(다른 미션 환자 조회·수정 가능),
+     `settings.py`의 `SECRET_KEY`가 git에 있음(배포용은 새 키를 local_settings에만), `DEBUG`·`ALLOWED_HOSTS`, `/admin/` 열림, 로그인 시도 제한 없음, HTTPS, `check --deploy`·`pip-audit`·`innerHTML` 점검, 토큰이 `localStorage`.
+  2. **PythonAnywhere 무료로 테스트 배포**(사용자가 가입, 단계별 안내) - 테스트 미션·가짜 데이터·테스터 계정, **실제 환자 정보 넣지 말라고 안내**. 구글폼(이름·화면·종류·무엇을 했고 어떻게 됐나·스크린샷·급한 정도·기기).
+  3. 피드백 고치기(하나에 브랜치·PR 하나, 버전 태그 `v0.1-test` 등).
+  4. 현장 실행 준비(waitress + whitenoise, `.bat` 실행, 자동 백업) → 리허설 A(노트북·핫스팟·영수증 프린터 `--kiosk-printing`).
+  5. 보안 2차(전체 점검 + 운영 체크리스트: 핫스팟 비밀번호·BitLocker·백업 보관·미션 후 데이터 처리·감사 로그) → **DB 새로 시작**(백업 후 마스터만, 약은 새로) → 2월 마다가스카르.
+  - 미룬 것: 품절 대체약(선생님 기준 답 필요), Django admin 재고 잠금 결정, 통계 엑셀 첫 시트를 보고서 구성으로(원하면), 수술 피드백([드레싱 끝]·부위/마취/실밥 제거일).
+  - 테스트 후 정리: 테스트 수술팀 계정·미션 기간, `db/emr_backup_before_surgery_20261206.db`.
 
 **수술팀 페이지 (2026-12-06 설계, `feature/surgery-team`에서 진행)**
 - 지금까지 수술 기록은 종이·엑셀로 했다: `db/OP list_서식_2023 캄보디아.xlsx`(시트 '일자별 차트' = 날짜마다 표, 'OP 전체 리스트' = 전체 연번·일자·일자별 연번 + 같은 열),
@@ -305,7 +305,7 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
     날짜별 수술·드레싱, 수술명별(대소문자·앞뒤 공백 무시), 집도의별, 합계. **완료 전 기록도 넣는다**(수술은 이미 한 것 - 완료를 깜빡해도 빠지지 않게). 드레싱은 리스트에 안 넣고 건수만.
   - 엑셀 `add_surgery_sheets()`: '수술 일자별'(날짜마다 제목·장소·일자 + 표 - 예전 양식 그대로) · '수술 전체'(장소·기간 + 전체 연번…) · '수술 통계'.
     `GET manage/surgery-stats/export/` = 이 세 시트만, 미션 [엑셀 다운로드]에도 수술 기록이 있으면 붙는다.
-  - 통계 드롭다운 '수술': 요약 4칸(수술·수술 환자·드레싱·수술한 날), 수술 리스트(날짜 드롭다운 + 전체 기간, [수술 리스트 엑셀]), 날짜별·수술명별·집도의별. PDF는 리스트 전체가 찍힌다.
+  - 통계 화면 '수술' 카드(12-27 한 장 보고서): 건수·수술명별 + 접힌 수술 리스트(고른 날짜 / 전체 기간이면 전체 연번·일자), [수술 리스트 엑셀]. 리스트 데이터는 `surgery-stats/`.
   - 의사별 통계: 진료팀 + 수술팀(`is_surgeon`, '수술' 표시, 집도의 기준 `surgeries`·`dressings`), 엑셀 '의사별' 시트에 팀·수술·드레싱 열.
 1. 통계 PDF + 날짜별(날짜별 진료과)·의사별 통계 + 통계 종류 드롭다운 → `feature/admin-stats-tabs`
 2. 약 엑셀 import·export를 관리자 화면에서(비개발자용) → `feature/drug-excel-io`. [약품] 탭 [엑셀 내려받기] / [엑셀 올리기](미리보기 → 가져오기).
@@ -339,11 +339,15 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 - 관리자 프론트엔드 완료 (PR #22, #25) — 1단계 백엔드 정리 완료(재고 규칙·보정 이력·통계·엑셀)
   - 2단계 화면 골격 완료: 탭 [통계 | 미션 재고 | 창고 재고 | 약품 | 설정], 미션 칩(통계·미션 재고 탭에서만, 진행중 먼저, 고른 미션 기억)
   - 3단계 통계 탭 완료: 요약 4칸, 진료과 × 소아/성인 × 성별 표, 약 분류(분류/세부 분류)·진료과별(펼치면 약 목록) 사용량, 다음 미션 준비표, 엑셀 다운로드(`apiDownload`)
-    통계 종류 드롭다운(`#stats-view`, 마지막 선택 기억): 환자(진료과별) / 날짜별 / 의사별 / 약 사용 / 다음 미션 준비.
-    날짜별 = 날짜 드롭다운(`#daily-date`, 기본 = 가장 최근 진료 날짜) - 그날 숫자 4칸(등록·진료 완료·약 수령·소아/성인) + 진료과 × 소아/성인 × 성별 표(`deptAgeSexTableHtml`, 환자 통계와 공용).
-      맨 아래 '전체 기간' = 전체 진료과 표 + 날짜마다 등록·진료 완료·약 수령 요약표.
-    의사별 = 이번 미션 **진료팀 멤버만** 환자·처방 수(펼치면 진료과별). 진료팀이 아닌 계정(관리자 테스트 등)이 쓴 처방은 빼고 건수만 안내(`doctors_others`).
-    [PDF로 저장] = 브라우저 인쇄(admin.css `@media print`) - 고른 것과 상관없이 통계 전부(날짜별은 요약표 + 날짜마다 진료과 표), 펼치는 줄도 펼쳐서 A4로. 라이브러리 없음(오프라인 OK).
+    **2026-12-27 한 장 보고서로 바꿈**(`feature/stats-report`, 예전 통계 종류 드롭다운은 없앰). 전부 **진료 완료** 기준, `GET manage/report/?mission=&date=`(`compute_report()`) 하나로 그린다.
+    위에서부터: 개요 한 줄(장소·기간·진료 N일·참여 N명(의료진)) → 기간 칩(전체 기간 | 날짜마다, **폰은 드롭다운** `#report-date-select`) →
+    숫자 4칸(연인원·실인원·하루 평균·수술 / 하루면 진료 인원(전 진료일 대비)·소아·성인·노년·수술) → 일자별 진료 인원(막대, 누르면 그날) →
+    연령·성별 | 진료과별 → 의사별(한 표, 진료과는 줄 안 글자, 진료팀·수술팀이 아닌 계정은 빼고 인원만 안내) → 수술(건수·수술명별, OP list는 접힘, 기록 없으면 카드 숨김) →
+    접힘: 약 사용·다음 미션 준비(미션 전체, `drug-stats/`). 날짜별 막대는 늘 미션 전체이고, 나머지가 고른 날 기준.
+    **연령 구간(보고서) = 소아 0–19 / 성인 20–64 / 노년 65+**(`REPORT_AGE_GROUPS`, 사용자 결정). 다른 화면·엑셀의 소아/성인(19/20)은 그대로.
+    긴 설명 문구는 넣지 않는다(카드 제목 옆 회색 한 줄 `.card-note`만 - 사용자 요청). 막대 길이만 인라인 `style="width:N%"`(값마다 달라서 예외).
+    [PDF로 저장] = 브라우저 인쇄(admin.css `@media print`) - **화면에 보이는 그대로**(고른 기간, 펼친 것만), 머리말에 기간. 라이브러리 없음(오프라인 OK).
+    엑셀([엑셀 다운로드])은 아직 예전 시트 구성 그대로다.
   - 4단계 약품 탭 완료: 약품 검색·분류 필터·추가·수정·삭제(모달), 분류·세부 분류 추가·수정·삭제(분류는 복용스케줄 입력 여부). 목록 한 줄은 `.admin-row`, 삭제 확인은 `confirmDelete()`
     약품 필터는 `manage/drugs/category-tree/`로 약품이 있는 분류만 개수와 함께 보이고, 분류를 고르면 그 안의 세부 분류만 나온다(추가·수정 모달의 세부 분류는 전부 - 새 약은 아직 안 쓰인 조합도 필요).
   - 5-1단계 창고 재고 탭 완료: 입고 추가·수정·삭제(약품 분류별 선택), 출처·잔량 필터, 잔량 보정(`openAdjustModal`)·보정 이력(`openHistoryModal`) - 두 모달은 미션 재고와 공용
