@@ -9,6 +9,11 @@ class User(AbstractUser):
         'clinic.Department', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='doctors',
     )
+    # 지금 일하는 미션 (2026-12-27) - 진행 중인 미션이 여러 개인 사람이 미션 선택 화면에서 고른 것.
+    # 로그인할 때마다 다시 정한다(하나면 자동). 서버는 이 미션 하나의 역할·데이터만 쓴다(clinic.permissions.get_current_mission).
+    selected_mission = models.ForeignKey(
+        'clinic.Mission', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
 
     def __str__(self):
         return f"{self.username} ({self.name})"

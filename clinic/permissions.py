@@ -15,14 +15,42 @@ def get_active_memberships(user):
     ).select_related('mission', 'role')
 
 
-def has_role(user, role_names):
-    return get_active_memberships(user).filter(role__name__in=role_names).exists()
+def get_current_mission(user):
+    """
+    지금 일하는 미션 - 서버의 모든 '이번 미션' 판단(역할·범위·오늘 목록)이 이 하나를 쓴다.
+    미션 선택 화면에서 고른 미션(User.selected_mission)이 오늘 진행 중이고 내가 팀원이면 그 미션
+    (최상위 사용자는 팀원이 아니어도 진행 중이면 고를 수 있다). 안 골랐거나 끝났으면 진행 중인 첫 번째 미션, 없으면 None.
+    """
+    if not user.is_authenticated:
+        return None
+    memberships = get_active_memberships(user)
+    selected = user.selected_mission
+    if selected is not None:
+        today = timezone.localdate()
+        if selected.start_date <= today <= selected.end_date and (
+                user.is_superuser or memberships.filter(mission_id=selected.id).exists()):
+            return selected
+    first = memberships.first()
+    return first.mission if first else None
 
 
 def current_mission_id(user):
-    """로그인한 유저의 현재 미션 id (views.get_current_mission과 같은 기준 - 여러 개면 첫 번째, 없으면 None)"""
-    membership = get_active_memberships(user).first()
-    return membership.mission_id if membership else None
+    mission = get_current_mission(user)
+    return mission.id if mission else None
+
+
+def current_membership(user):
+    """지금 미션에서의 내 멤버십(역할) - 없으면 None"""
+    mission_id = current_mission_id(user)
+    if mission_id is None:
+        return None
+    return MissionMembership.objects.filter(user=user, mission_id=mission_id).select_related('role').first()
+
+
+def has_role(user, role_names):
+    """지금 미션에서의 내 역할이 이 중 하나인지 - 다른 진행 중 미션의 역할은 보지 않는다(미션 A 접수팀 + B 진료팀이어도 섞이지 않게)"""
+    membership = current_membership(user)
+    return membership is not None and membership.role.name in role_names
 
 
 def role_permission(*role_names):
@@ -129,9 +157,12 @@ def scope_patients(user, qs):
     환자 목록·상세에서 볼 수 있는 환자.
     안내·접수팀은 이번 미션에 온 환자 + 아직 방문이 하나도 없는 환자(신규 등록 후 체중 창을 닫은 경우 - 다시 찾아 방문 등록할 수 있게).
     """
-    if user.is_superuser:
-        return qs
     mission_id = current_mission_id(user)
+    if user.is_superuser:
+        # 최상위도 팀 화면에서는 지금 미션만(안내·접수처럼). 고른 미션이 없을 때만 전부
+        if mission_id is None:
+            return qs
+        return qs.filter(Q(visits__mission_id=mission_id) | Q(visits__isnull=True)).distinct()
     if mission_id is None:
         return qs.none()
     if has_role(user, ['안내팀', '접수팀']):
@@ -141,9 +172,9 @@ def scope_patients(user, qs):
 
 def scope_visits(user, qs):
     """접수 기록(방문)에서 볼 수 있는 방문 - 접수팀은 이번 미션 전체, 진료·수술팀은 이번 미션의 본인 배정 방문만"""
-    if user.is_superuser:
-        return qs
     mission_id = current_mission_id(user)
+    if user.is_superuser:
+        return qs if mission_id is None else qs.filter(mission_id=mission_id)
     if mission_id is None:
         return qs.none()
     qs = qs.filter(mission_id=mission_id)

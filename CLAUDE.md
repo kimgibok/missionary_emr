@@ -160,7 +160,7 @@ superuser는 백엔드 권한을 전부 통과하므로 nav에서 모든 역할 
 
 | 구분 | 엔드포인트 |
 |---|---|
-| 인증 | `POST auth/login/`, `POST auth/logout/`, `POST auth/password/` `{old_password, new_password}`(내 비밀번호 바꾸기, 토큰 삭제, 1분 20번 제한) |
+| 인증 | `POST auth/login/`, `POST auth/logout/`, `POST auth/password/` `{old_password, new_password}`(내 비밀번호 바꾸기, 토큰 삭제, 1분 20번 제한), `GET auth/missions/`(고를 수 있는 미션 + `selected`), `POST auth/select-mission/` `{mission}`(진행 중·내가 팀원인 미션만 - 최상위는 진행 중 전부, 아니면 400) |
 | 환자 | `GET/POST patients/` (`?search=&scope=current_mission`), `GET/PATCH patients/<pk>/` |
 | 방문 | `GET/POST visits/` (`?status=waiting_vitals\|intake_done`), `GET/PATCH visits/<pk>/` |
 | 배정 | `GET/POST visit-departments/` (`?is_done=false\|true`), `GET visit-departments/wait-counts/`(안내·접수·진료팀), `GET/PATCH/DELETE visit-departments/<pk>/` (PATCH `{is_done: true\|false}` = 진료 완료/완료 취소) |
@@ -187,7 +187,10 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 없는 아이디도 센다. 3·4번째 실패에 "N번 더 틀리면" 안내, 잠기면 429 + 남은 분. 같은 기기(IP) 1분 20번 제한(`LoginRateThrottle`, DRF 캐시).
 관리자 [설정] 탭 '잠긴 계정'에서 [잠금 풀기](`GET manage/login-locks/`, `POST manage/login-locks/<id>/unlock/`). 테스트: `accounts/tests.py`.
 
-"현재 미션" 판단은 `get_current_mission(user)`다. 오늘 날짜가 start~end 사이인 멤버십 중 **첫 번째**를 쓴다.
+"현재 미션" 판단은 `clinic/permissions.py`의 `get_current_mission(user)` 하나다(역할 확인 `has_role`·범위 함수·오늘 목록 전부).
+`User.selected_mission`(미션 선택 화면에서 고른 것, accounts 0004)이 오늘 진행 중이고 내가 팀원이면 그 미션(최상위는 팀원이 아니어도 됨), 아니면 진행 중인 멤버십 중 **첫 번째**.
+**역할도 그 미션 하나에서만 본다** - 미션 A 접수팀 + B 진료팀이어도 섞이지 않는다. 로그인할 때마다 다시 정한다(진행 중 미션 1개면 자동, 여러 개면 비움 → `/select-mission/`).
+계정 창에 지금 미션 + [미션 바꾸기](진행 중 미션 2개 이상 또는 최상위). 최상위도 팀 화면의 환자·접수 기록은 고른 미션만(안 골랐으면 전부), 관리자 화면은 미션 칩으로 따로 고른다.
 `mission_id`를 요청마다 넘기지 않고 서버가 스코프를 정한다. 관리자 통계·export만 `?mission=`을 받는다.
 
 ## 7. 코딩 규칙
@@ -264,12 +267,13 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 ## 10. 앞으로 할 일
 
 **다음 세션 시작할 때 (2026-12-27에 멈춘 곳)**
-- 상태: PR #22~#37 머지(#37 = 통계 한 장 보고서 + 폰 메뉴 바). 12-27에 **보안 1차**(`security/pass-1`) - 이 PR이 머지됐는지 먼저 본다. 원격 브랜치는 정리하지 않고 남겨 둔다(사용자 결정).
-- **진행 방식 (사용자 결정 12-27)**: 이미 만든 기능의 보안 수정(보안 1차 ✅) → **2차 수정**(아래 ①②) → 2차 수정에 대한 보안 점검 → 테스트 배포. 배포와 2차 수정의 순서는 시작할 때 다시 확인한다.
+- 상태: PR #22~#39 머지(#38 보안 1차, #39 계정·권한). 12-27에 **미션 선택 서버 반영**(`feature/mission-select`) - 이 PR이 머지됐는지 먼저 본다. 원격 브랜치는 정리하지 않고 남겨 둔다(사용자 결정).
+- **진행 방식 (사용자 결정 12-27)**: 이미 만든 기능의 보안 수정(보안 1차 ✅) → **2차 수정**(아래 ①② ✅) → 2차 수정에 대한 보안 점검 → 테스트 배포. 배포와 2차 수정의 순서는 시작할 때 다시 확인한다.
   ① ✅ `feature/admin-accounts` (12-27): 스태프(`is_staff` - 관리자 화면 통계·미션 재고·창고 재고·약품만, Django admin 못 들어감) / 최상위(`is_superuser` - 전부 + [계정]·[설정] 탭 + Django admin) 분리,
      [계정] 탭(계정 추가·수정·비밀번호 바꾸기·사용 중지, 자기 자신·마지막 최상위는 못 내림 + 미션 추가·기간 수정 + 미션별 팀원 역할 배정), 모든 계정 '내 비밀번호 바꾸기'(계정 버튼 창),
      스태프가 현장 역할도 있으면 로그인 → 현장 화면 + nav에 '관리자'. 테스트 계정 권한 정리는 사용자가 [계정] 탭에서 한다. 테스트 `management/tests.py`. `LANGUAGE_CODE = 'ko-kr'`(비밀번호 규칙 안내·Django admin 한국어).
-  ② **다음**: 미션 선택을 서버에 반영(지금은 `/select-mission/`에서 골라도 서버는 첫 번째 미션 - '보류 중인 개선'). 관리자(superuser)는 로그인하면 늘 `/manage/`로 간다(선택 창 없음, 미션 칩으로 고름).
+  ② ✅ `feature/mission-select` (12-27): 미션 선택을 서버에 반영(§6 '현재 미션'). 관리자는 로그인하면 늘 `/manage/`, 팀 화면 미션은 계정 창 [미션 바꾸기].
+  - **다음**: 2차 수정(①②)에 대한 보안 점검 → 테스트 배포(PythonAnywhere). 시작할 때 순서를 다시 확인한다.
 - 실제 DB(`db/emr.db`)는 테스트용. **약 데이터는 운영 전에 새로 넣는다**(사용자 결정 2026-12-27 - 지금 약 데이터 다듬기는 안 함). 식약처 인증키는 `config/local_settings.py`(git 제외, 대화에 적지 않는다).
 - **다음 순서 (2026-12 결정)**: 테스트 배포 먼저 → 피드백 하나씩 고치기. 테스트는 B(원격 테스트 서버, 테스터 5명 이상) → A(노트북+핫스팟 리허설). 피드백은 구글폼.
   1. ✅ **보안 1차** (12-27): 미션 범위·본인 배정(위 §6), 로그인 잠금 + [잠금 풀기], `ADMIN_URL`, 배포 설정(`USE_HTTPS`·개발용 키 차단), `requirements.txt`,
@@ -397,7 +401,6 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 
 **보류 중인 개선**
 - Django admin의 재고(`DrugBatch`·`MissionStock`) 수정 규칙 정하기 - 선택지: 그대로 / 수량 칸만 읽기 전용 / 재고는 보기만 (자세한 배경은 개발자 메모).
-- 한 사람이 동시에 두 미션에 배정된 경우, 선택한 미션을 서버에 반영하는 로직이 없다(현재는 항상 첫 번째 미션 사용). 화면(`/select-mission/`)만 있다.
 - 접수 기록 읽기 전용 규칙을 서버(`VisitVitalsUpdateView`)에도 넣기.
 - 누가 언제 무엇을 수정했는지 남기는 감사 로그(audit log).
 - 어제 이전의 미처리 배정을 자동으로 정리할지(현재는 오늘 날짜만 화면에 보여주고 DB에는 남긴다).
