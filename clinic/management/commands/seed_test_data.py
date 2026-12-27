@@ -17,8 +17,12 @@
     python manage.py seed_test_data --today  # 이미 있는 '테스트 미션'에 오늘 대기 환자만. 계정·테스터 기록은 그대로
                                              # 같은 날 두 번 돌려도 한 번만 들어간다 (PythonAnywhere Tasks로 매일 자동 실행)
 
+테스트 서버 local_settings.py에 TEST_DAILY_SEED = True면 그날 첫 로그인 때 --today와 같은 일을 한다
+(seed_today_on_login - accounts/views.py LoginView. PythonAnywhere 무료 계정은 예약 작업을 못 써서).
+
 '오늘'은 관리자 [설정] 탭의 현장 시간대 기준이다. 자동으로 넣은 방문은 병력 '기타'에 MARKER가 적혀 있다.
 """
+import io
 import random
 import secrets
 from datetime import datetime, time, timedelta
@@ -133,13 +137,12 @@ class Command(BaseCommand):
                             help="이미 있는 '테스트 미션'에 오늘 대기 환자만 더 넣는다 (매일 아침 자동 실행용)")
 
     def handle(self, *args, **options):
+        if options['today']:
+            self.run_today(options['seed'])
+            return
         # 현장 화면과 같은 '오늘' - 관리자 [설정] 탭의 시간대 (명령은 미들웨어를 거치지 않아서 직접 켠다)
         timezone.activate(get_site_time_zone())
         self.today = timezone.localdate()
-        if options['today']:
-            self.rng = random.Random(f"{options['seed']}-{self.today}")   # 날마다 다른 환자·주호소
-            self.handle_today()
-            return
         if Mission.objects.exists() or Patient.objects.exists():
             raise CommandError('이미 미션이나 환자가 있는 DB입니다. 테스트 데이터는 빈 DB(migrate 직후)에서만 만듭니다. '
                                '(실제 DB를 덮어쓰지 않으려고 멈췄습니다)')
@@ -346,15 +349,19 @@ class Command(BaseCommand):
                 rx.dispensed_at = self.at(day, 9)
                 rx.save()
 
+    def run_today(self, seed=2027):
+        """--today / 그날 첫 로그인 - 넣은 방문 수를 돌려준다(이미 넣었으면 0)"""
+        with timezone.override(get_site_time_zone()):
+            self.today = timezone.localdate()
+            self.rng = random.Random(f'{seed}-{self.today}')   # 날마다 다른 환자·주호소
+            return self.handle_today()
+
     def handle_today(self):
         """--today: 이미 있는 테스트 미션에 오늘 대기 환자만 (계정·테스터가 넣은 기록은 건드리지 않음)"""
         self.mission = (Mission.objects.filter(country=MISSION_NAME, start_date__lte=self.today, end_date__gte=self.today)
                         .order_by('-start_date').first())
         if self.mission is None:
             raise CommandError(f"오늘 진행 중인 '{MISSION_NAME}'이 없습니다. 먼저 빈 DB에서 seed_test_data를 실행하세요.")
-        if Visit.objects.filter(mission=self.mission, visit_date=self.today, history_etc=MARKER).exists():
-            self.stdout.write(f'{self.today} 테스트 대기 환자는 이미 넣었습니다. 건너뜁니다.')
-            return
         self.team = {}
         for m in (MissionMembership.objects.filter(mission=self.mission, user__is_active=True)
                   .select_related('user', 'role').order_by('id')):
@@ -370,10 +377,15 @@ class Command(BaseCommand):
         patients = list(Patient.objects.filter(visits__mission=self.mission).distinct())
         self.patients = {'child': [p for p in patients if p.birth_year > self.today.year - 20],
                          'adult': [p for p in patients if p.birth_year <= self.today.year - 20], 'old': []}
+        # 확인과 넣기를 한 트랜잭션에서 - SQLite IMMEDIATE라 두 사람이 동시에 로그인해도 한 번만 들어간다
         with transaction.atomic():
+            if Visit.objects.filter(mission=self.mission, visit_date=self.today, history_etc=MARKER).exists():
+                self.stdout.write(f'{self.today} 테스트 대기 환자는 이미 넣었습니다. 건너뜁니다.')
+                return 0
             added = self.make_today()
         self.stdout.write(self.style.SUCCESS(
             f'{self.today} 테스트 대기 환자 {added}명을 넣었습니다 (접수 대기·진료 대기·조제 대기).'))
+        return added
 
     def make_today(self):
         """
@@ -468,3 +480,15 @@ class Command(BaseCommand):
         for username, name, role, password in passwords:
             out.write(f'  {username:<12} {name:<10} {role:<14} {password}')
         out.write('\n다음: python manage.py createsuperuser (최상위 관리자)')
+
+
+def seed_today_on_login():
+    """
+    테스트 서버(settings.TEST_DAILY_SEED)에서 로그인할 때 부른다 - 그날 테스트 대기 환자를 아직 안 넣었으면 넣는다.
+    이미 넣었으면 짧은 조회 한 번으로 끝난다. 테스트 미션이 없으면 CommandError (부르는 쪽이 로그만 남긴다).
+    """
+    with timezone.override(get_site_time_zone()):
+        today = timezone.localdate()
+    if Visit.objects.filter(mission__country=MISSION_NAME, visit_date=today, history_etc=MARKER).exists():
+        return 0
+    return Command(stdout=io.StringIO()).run_today()

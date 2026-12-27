@@ -20,6 +20,7 @@ TIME_ZONE = 'Asia/Phnom_Penh'
 # ----- 인터넷 테스트 서버 (예: PythonAnywhere) -----
 # ALLOWED_HOSTS = ['아이디.pythonanywhere.com']
 # USE_HTTPS = True                       # HTTPS 강제·보안 쿠키·HSTS
+# TEST_DAILY_SEED = True                 # 가짜 데이터 테스트 서버만 - 그날 첫 로그인 때 대기 환자 넣기 (현장에서는 절대 켜지 않는다)
 # ADMIN_URL = 'emr-admin-무작위글자/'      # Django admin 주소 - 남이 짐작하기 어렵게, 끝에 '/'
 
 # ----- 현장 노트북 (핫스팟, 인터넷 없음, http) -----

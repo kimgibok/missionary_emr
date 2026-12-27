@@ -113,3 +113,51 @@ class LoginLockTests(TestCase):
         codes = [self.login('x', username=f'user{i}').status_code for i in range(21)]
         self.assertEqual(codes[-1], 429)
         self.assertIn('로그인 시도가 너무 많습니다', self.login('x', username='other').json()['detail'])
+
+
+class TestDailySeedTests(TestCase):
+    """테스트 서버(TEST_DAILY_SEED)만 그날 첫 로그인 때 가짜 대기 환자를 넣는다"""
+
+    @classmethod
+    def setUpTestData(cls):
+        from django.core.management import call_command
+        from io import StringIO
+        call_command('seed_test_data', stdout=StringIO())
+        from clinic.models import Visit
+        from django.utils import timezone
+        # '다음 날'처럼 - 오늘 자동 생성 표시를 지운다
+        Visit.objects.filter(visit_date=timezone.localdate()).update(history_etc='')
+        cls.user = User.objects.get(username='t_recep1')
+        cls.user.set_password('Mada-gascar-2027')
+        cls.user.save()
+
+    def login(self):
+        return APIClient().post('/api/v1/auth/login/', {'username': 't_recep1', 'password': 'Mada-gascar-2027'})
+
+    def today_count(self):
+        from clinic.models import Visit
+        from django.utils import timezone
+        return Visit.objects.filter(visit_date=timezone.localdate()).count()
+
+    def test_off_by_default(self):
+        before = self.today_count()
+        self.assertEqual(self.login().status_code, 200)
+        self.assertEqual(self.today_count(), before)
+
+    def test_first_login_of_day_adds_once(self):
+        from django.test import override_settings
+        before = self.today_count()
+        with override_settings(TEST_DAILY_SEED=True):
+            self.assertEqual(self.login().status_code, 200)
+            after = self.today_count()
+            self.assertGreater(after, before)
+            self.assertEqual(self.login().status_code, 200)
+            self.assertEqual(self.today_count(), after)     # 두 번째 로그인은 그대로
+
+    def test_login_works_without_test_mission(self):
+        """테스트 미션이 없어도(실수로 켜도) 로그인은 된다"""
+        from django.test import override_settings
+        from clinic.models import Mission
+        Mission.objects.update(country='다른 미션')
+        with override_settings(TEST_DAILY_SEED=True):
+            self.assertEqual(self.login().status_code, 200)

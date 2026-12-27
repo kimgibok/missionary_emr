@@ -33,6 +33,7 @@ ALLOWED_HOSTS = ['*']
 # 인터넷 테스트 서버(HTTPS)면 local_settings.py에서 True - 쿠키·HTTPS 강제·HSTS를 켠다(맨 아래).
 # 현장 노트북(핫스팟, http)은 False 그대로.
 USE_HTTPS = False
+TEST_DAILY_SEED = False     # 테스트 서버만 True - 그날 첫 로그인 때 가짜 대기 환자 넣기 (seed_test_data --today)
 
 
 # Application definition

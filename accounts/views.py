@@ -1,3 +1,6 @@
+import logging
+
+from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -16,6 +19,8 @@ from clinic.permissions import get_current_mission
 from . import lockout
 from .authentication import TOKEN_EXPIRE_HOURS
 from .serializers import LoginSerializer
+
+logger = logging.getLogger(__name__)
 
 
 class LoginRateThrottle(AnonRateThrottle):
@@ -66,6 +71,17 @@ class LoginView(APIView):
         Token.objects.filter(user=user).delete()
         token = Token.objects.create(user=user)
         update_last_login(None, user)   # [계정] 탭의 '마지막 로그인'
+
+        # 테스트 서버만: 그날 첫 로그인 때 테스트 대기 환자 넣기 (현장·개발 PC는 설정이 없어 아무 일도 안 함)
+        if getattr(settings, 'TEST_DAILY_SEED', False):
+            from django.core.management.base import CommandError
+            from clinic.management.commands.seed_test_data import seed_today_on_login
+            try:
+                seed_today_on_login()
+            except CommandError as e:   # 테스트 미션이 없음 등 - 실패해도 로그인은 된다, 서버 로그에만
+                logger.warning('테스트 대기 환자 자동 넣기 건너뜀: %s', e)
+            except Exception:
+                logger.exception('테스트 대기 환자 자동 넣기 실패')
 
         today = timezone.localdate()
         memberships = MissionMembership.objects.filter(
