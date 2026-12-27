@@ -2,7 +2,7 @@
 // 관리자 페이지
 //   1. 미션 선택 (진행중 미션 먼저) - 통계·미션 재고 탭에서만 보인다
 //   2. 탭 (통계 | 미션 재고 | 창고 재고 | 약품 | 설정)
-//   3. 통계 탭 - 요약, 진료과별 환자 수, 약 분류별·진료과별 사용량, 다음 미션 준비표, 엑셀 다운로드
+//   3. 통계 탭 - 한 장 보고서(기간 칩, 연인원·실인원, 일자별, 연령·성별, 진료과·의사별, 수술) + 접힘: 약 사용·다음 미션 준비
 //   4. 약품 탭 - 약품·분류·세부 분류 추가·수정·삭제, 검색
 //   5. 창고 재고 탭 - 입고 배치 추가·수정·삭제, 잔량 보정·이력 (보정·이력 모달은 미션 재고와 공용)
 //   6. 미션 재고 탭 - 배분 추가, 배분량 수정, 현장 잔량 보정, 정산(한 줄 / 한꺼번에), 삭제
@@ -107,271 +107,312 @@ byId('main-tabs').addEventListener('click', (e) => {
 
 
 // =====================================================
-// 3. 통계 탭
+// 3. 통계 탭 - 한 장 보고서 (진료 완료 기준)
+//   기간 칩(전체 기간 | 날짜마다) → 개요 · 숫자 4칸 · 일자별 진료 인원 · 연령·성별 · 진료과별 · 의사별 · 수술
+//   맨 아래 접힘: 약 사용 · 다음 미션 준비 (미션 전체)
+//   PDF로 저장 = 화면에 보이는 그대로(접힌 것은 안 찍힘)
 // =====================================================
 
-const AGE_SEX_COLUMNS = [['소아', 'M'], ['소아', 'F'], ['성인', 'M'], ['성인', 'F']];
-
-let statsData = null;           // { visit, drug } - 고른 미션의 통계 (서버 응답 그대로)
-let statsRequestSeq = 0;        // 미션을 빨리 바꿀 때 늦게 온 예전 응답을 버리기 위한 번호
-let categoryLevel = 'cat1';     // 분류별 사용량: 'cat1'(분류) | 'cat2'(세부 분류)
+let reportData = null;          // manage/report/ 응답 (고른 기간 기준)
+let reportDate = null;          // 고른 날짜 'YYYY-MM-DD' (null = 전체 기간)
+let drugData = null;            // manage/drug-stats/ 응답 (미션 전체)
+let surgeryData = null;         // manage/surgery-stats/ 응답 (수술 리스트용, 미션 전체)
+let statsRequestSeq = 0;        // 미션·날짜를 빨리 바꿀 때 늦게 온 예전 응답을 버리기 위한 번호
+let categoryLevel = 'cat1';     // 약 분류별 사용량: 'cat1'(분류) | 'cat2'(세부 분류)
 
 function emptyRowHtml(text) {
     return `<p class="empty-text">${text}</p>`;
 }
 
-function renderStatsSummary(visit) {
-    const count = (age) => visit.by_age_sex.filter((x) => x.age_group === age).reduce((sum, x) => sum + x.count, 0);
-    byId('admin-stats-summary').innerHTML = [
-        statTileHtml('전체 방문', visit.total_visits, '건'),
-        statTileHtml('실제 환자', visit.total_patients, '명'),
-        statTileHtml('소아 (19세 이하)', count('소아'), '명'),
-        statTileHtml('성인 (20세 이상)', count('성인'), '명'),
+// '2026-12-06' → '12/6 (일)'
+function shortDateLabel(iso) {
+    const [, m, d] = iso.split('-').map(Number);
+    const weekday = WEEKDAYS[new Date(`${iso}T00:00:00Z`).getUTCDay()];
+    return `${m}/${d} (${weekday})`;
+}
+
+// 막대 하나 - value / max 비율만큼 (max가 0이면 빈 막대)
+function barHtml(value, max) {
+    const pct = max > 0 ? Math.round((value / max) * 100) : 0;
+    return `<span class="report-bar"><span class="report-bar-fill" style="width:${pct}%"></span></span>`;
+}
+
+function percent(value, total) {
+    return total > 0 ? `${Math.round((value / total) * 100)}%` : '–';
+}
+
+// 숫자 칸 + 작은 보조 글자 (전 진료일 대비 등)
+function reportTileHtml(label, value, unit, sub = '') {
+    return `
+        <div class="stat-tile">
+            <span class="stat-tile-label">${label}</span>
+            <span class="stat-tile-value">${value}<small>${unit}</small></span>
+            ${sub ? `<span class="stat-tile-sub">${sub}</span>` : ''}
+        </div>`;
+}
+
+// ----- 불러오기 -----
+
+async function loadStats(mission) {
+    // 미션이 바뀌면 전체 기간부터
+    if (!reportData || reportData.mission.id !== mission.id) reportDate = null;
+    const seq = ++statsRequestSeq;
+    try {
+        const [report, drug, surgery] = await Promise.all([
+            fetchReport(mission, reportDate),
+            apiFetch(`/manage/drug-stats/?mission=${mission.id}`),
+            apiFetch(`/manage/surgery-stats/?mission=${mission.id}`),
+        ]);
+        if (seq !== statsRequestSeq) return;   // 그 사이 다른 미션을 골랐다
+        reportData = report;
+        drugData = drug;
+        surgeryData = surgery;
+        renderReport();
+        renderDrugSection();
+    } catch (err) {
+        if (seq !== statsRequestSeq) return;
+        showReportError(err);
+    }
+}
+
+function fetchReport(mission, date) {
+    return apiFetch(`/manage/report/?mission=${mission.id}${date ? `&date=${date}` : ''}`);
+}
+
+async function selectReportDate(date) {
+    if (!currentMission || date === reportDate) return;
+    reportDate = date;
+    const seq = ++statsRequestSeq;
+    renderDateChips();   // 고른 칩부터 바로 바꿔 보여준다
+    try {
+        const report = await fetchReport(currentMission, date);
+        if (seq !== statsRequestSeq) return;
+        reportData = report;
+        renderReport();
+    } catch (err) {
+        if (seq !== statsRequestSeq) return;
+        showToast(err.message, true);
+    }
+}
+
+function showReportError(err) {
+    reportData = null;
+    byId('report-summary').innerHTML = '';
+    byId('report-daily').innerHTML = `<p class="empty-text is-error">${escapeHtml(err.message)}</p>`;
+    byId('report-date-select').innerHTML = '';
+    ['report-dates', 'report-age', 'report-dept', 'report-doctors', 'report-surgery', 'surgery-list-table',
+     'category-stats-table', 'department-stats', 'prep-table'].forEach((id) => { byId(id).innerHTML = ''; });
+}
+
+TAB_LOADERS.stats = loadStats;
+
+// ----- 그리기 -----
+
+function renderReport() {
+    renderOverview();
+    renderDateChips();
+    renderSummary();
+    renderDaily();
+    renderAgeSex();
+    renderDepartments();
+    renderDoctors();
+    renderSurgery();
+}
+
+// 장소 · 기간 · 진료 N일 · 참여 N명(의료진 N)
+function renderOverview() {
+    const r = reportData;
+    byId('stats-mission-label').textContent = [
+        r.mission.country,
+        missionPeriodLabel(r.mission),
+        `진료 ${r.days_worked}일`,
+        `참여 ${r.staff.total}명 (의료진 ${r.staff.medical})`,
+    ].join(' · ');
+}
+
+function renderDateChips() {
+    if (!reportData) return;
+    const chip = (date, label) => {
+        const on = date === reportDate;
+        return `<button type="button" class="report-date-chip${on ? ' active' : ''}" role="radio" aria-checked="${on}"
+                    data-date="${date || ''}">${label}</button>`;
+    };
+    byId('report-dates').innerHTML = chip(null, '전체 기간')
+        + reportData.daily.map((d) => chip(d.date, shortDateLabel(d.date))).join('');
+
+    // 폰용 드롭다운 - 최근 날짜가 위, 진료 인원도 같이
+    const option = (date, label) =>
+        `<option value="${date || ''}"${date === reportDate ? ' selected' : ''}>${label}</option>`;
+    byId('report-date-select').innerHTML = option(null, '전체 기간')
+        + [...reportData.daily].reverse().map((d) => option(d.date, `${shortDateLabel(d.date)} · ${d.visits}명`)).join('');
+}
+
+function renderSummary() {
+    const r = reportData;
+    const t = r.totals;
+    if (!r.date) {
+        byId('report-summary').innerHTML = [
+            reportTileHtml('연인원', t.visits, '명', '진료한 총 인원'),
+            reportTileHtml('실인원', t.patients, '명', '중복 뺀 환자 수'),
+            reportTileHtml('하루 평균', t.daily_avg, '명', `진료 ${r.days_worked}일`),
+            reportTileHtml('수술', r.surgery.surgeries, '건', `드레싱 ${r.surgery.dressings}건`),
+        ].join('');
+        return;
+    }
+    let diff = '첫 진료일';
+    if (t.prev_visits !== null) {
+        const n = t.visits - t.prev_visits;
+        diff = `전 진료일보다 ${n > 0 ? '+' : ''}${n}명`;
+    }
+    const groups = Object.fromEntries(r.age_sex.map((g) => [g.key, g.total]));
+    byId('report-summary').innerHTML = [
+        reportTileHtml('진료 인원', t.visits, '명', diff),
+        reportTileHtml('소아', groups.child, '명', percent(groups.child, t.visits)),
+        reportTileHtml('성인 · 노년', groups.adult + groups.elder, '명', `노년 ${groups.elder}명`),
+        reportTileHtml('수술', r.surgery.surgeries, '건', `드레싱 ${r.surgery.dressings}건`),
     ].join('');
 }
 
-// 진료과 × (소아/성인 × 성별) 표 + 맨 아래 전체(방문 기준) - 환자 통계와 날짜별(하루치)이 같이 쓴다
-function renderVisitStatsTable(visit) {
-    byId('visit-stats-table').innerHTML = deptAgeSexTableHtml(visit.rows, visit.by_age_sex);
+// 일자별 진료 인원 - 가로 막대(누르면 그날로), 고른 날은 진하게
+function renderDaily() {
+    const rows = reportData.daily;
+    if (rows.length === 0) {
+        byId('report-daily').innerHTML = emptyRowHtml('아직 진료 완료된 환자가 없습니다.');
+        return;
+    }
+    const max = Math.max(...rows.map((d) => d.visits));
+    const total = rows.reduce((sum, d) => sum + d.visits, 0);
+    byId('report-daily').innerHTML = `
+        <div class="report-daily">
+            ${rows.map((d) => `
+                <button type="button" class="report-daily-row${d.date === reportDate ? ' active' : ''}" data-date="${d.date}">
+                    <span class="report-daily-date">${shortDateLabel(d.date)}</span>
+                    ${barHtml(d.visits, max)}
+                    <span class="report-daily-num"><strong>${d.visits}</strong>명</span>
+                    <span class="report-daily-sub">소아 ${d.child} · 성인 ${d.adult} · 노년 ${d.elder}</span>
+                </button>`).join('')}
+            <div class="report-daily-total">합계 ${rows.length}일 · <strong>${total}</strong>명</div>
+        </div>`;
 }
 
-function deptAgeSexTableHtml(rows, byAgeSex) {
-    if (rows.length === 0) return emptyRowHtml('진료 완료된 환자가 없습니다.');
-    const table = new Map();   // 진료과 → { '소아M': 3, ... }
-    rows.forEach((r) => {
-        if (!table.has(r.department)) table.set(r.department, {});
-        table.get(r.department)[r.age_group + r.sex] = r.count;
-    });
-    const cells = (counts) => {
-        const values = AGE_SEX_COLUMNS.map(([a, s]) => counts[a + s] || 0);
-        const total = values.reduce((sum, n) => sum + n, 0);
-        return values.map((n) => `<td class="stats-qty">${n}</td>`).join('') + `<td class="stats-qty">${total}</td>`;
-    };
-    const totals = {};
-    byAgeSex.forEach((x) => { totals[x.age_group + x.sex] = x.count; });
-
-    return `
-        <table class="stats-table">
+// 연령 · 성별 - 3구간 × 남·여, 비율 막대
+function renderAgeSex() {
+    const rows = reportData.age_sex;
+    const total = rows.reduce((sum, g) => sum + g.total, 0);
+    if (total === 0) {
+        byId('report-age').innerHTML = emptyRowHtml('진료 완료된 환자가 없습니다.');
+        return;
+    }
+    const male = rows.reduce((sum, g) => sum + g.male, 0);
+    const female = rows.reduce((sum, g) => sum + g.female, 0);
+    byId('report-age').innerHTML = `
+        <table class="stats-table report-table">
             <thead><tr>
-                <th>진료과</th>
-                ${AGE_SEX_COLUMNS.map(([a, s]) => `<th class="stats-qty">${a} ${sexLabel(s)}</th>`).join('')}
-                <th class="stats-qty">합계</th>
+                <th>구분</th><th class="stats-qty">남</th><th class="stats-qty">여</th><th class="stats-qty">합계</th>
+                <th class="report-bar-col">비율</th>
             </tr></thead>
             <tbody>
-                ${[...table].map(([dept, counts]) => `<tr><td>${escapeHtml(dept)}</td>${cells(counts)}</tr>`).join('')}
-                <tr class="is-total"><td>전체 (방문 기준)</td>${cells(totals)}</tr>
+                ${rows.map((g) => `
+                    <tr>
+                        <td>${g.label} <small class="report-range">${g.range}</small></td>
+                        <td class="stats-qty">${g.male}</td><td class="stats-qty">${g.female}</td>
+                        <td class="stats-qty">${g.total}</td>
+                        <td class="report-bar-col">${barHtml(g.total, total)}<span class="report-pct">${percent(g.total, total)}</span></td>
+                    </tr>`).join('')}
+                <tr class="is-total">
+                    <td>합계</td><td class="stats-qty">${male}</td><td class="stats-qty">${female}</td>
+                    <td class="stats-qty">${total}</td><td class="report-bar-col"></td>
+                </tr>
             </tbody>
         </table>`;
 }
 
-function renderCategoryStats() {
-    byId('category-tabs').querySelectorAll('.tab-button').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.level === categoryLevel);
-    });
-    if (!statsData) return;
-    const rows = categoryLevel === 'cat1' ? statsData.drug.by_cat1 : statsData.drug.by_cat2;
-    byId('category-stats-table').innerHTML = rows.length === 0
-        ? emptyRowHtml('아직 수령 처리된 약이 없습니다.')
-        : `<table class="stats-table">
-               <thead><tr><th>${categoryLevel === 'cat1' ? '분류' : '세부 분류'}</th>
-                   <th class="stats-qty">사용량</th><th class="stats-qty">약 종수</th></tr></thead>
-               <tbody>${rows.map((r) => `
-                   <tr><td>${escapeHtml(r.name)}</td>
-                       <td class="stats-qty">${r.total_quantity}</td><td class="stats-qty">${r.drug_kinds}</td></tr>`).join('')}
-               </tbody>
-           </table>`;
-}
-
-// 진료과마다 펼치면 그 과에서 쓴 약 목록 (<details>)
-function renderDepartmentStats(drug) {
-    if (drug.by_department.length === 0) {
-        byId('department-stats').innerHTML = emptyRowHtml('아직 수령 처리된 약이 없습니다.');
+// 진료과별 - 과 × 소아·성인·노년 + 합계 막대
+function renderDepartments() {
+    const rows = reportData.departments;
+    if (rows.length === 0) {
+        byId('report-dept').innerHTML = emptyRowHtml('진료 완료된 환자가 없습니다.');
         return;
     }
-    byId('department-stats').innerHTML = drug.by_department.map((d) => {
-        const drugs = drug.department_drugs.filter((x) => x.department === d.name);
-        return `
-            <details class="dept-row">
-                <summary>
-                    <span class="dept-name">${escapeHtml(d.name)}</span>
-                    <span class="dept-numbers">사용량 <strong>${d.total_quantity}</strong> · 약 ${d.drug_kinds}종 · 환자 ${d.patients}명</span>
-                </summary>
-                <table class="stats-table">
-                    <tbody>${drugs.map((x) => `
-                        <tr><td>${escapeHtml(x.drug_name)}</td><td class="stats-qty">${x.total_quantity}</td></tr>`).join('')}
-                    </tbody>
-                </table>
-            </details>`;
-    }).join('');
-}
-
-function renderPrepTable(drug) {
-    byId('prep-days').textContent = `진료한 날 ${drug.days_worked}일`;
-    if (drug.prep.length === 0) {
-        byId('prep-table').innerHTML = emptyRowHtml('이 미션에 배분된 재고가 없습니다.');
-        return;
-    }
-    byId('prep-table').innerHTML = `
-        <table class="stats-table">
+    const max = Math.max(...rows.map((d) => d.total));
+    byId('report-dept').innerHTML = `
+        <table class="stats-table report-table">
             <thead><tr>
-                <th>분류</th><th>약</th>
-                <th class="stats-qty">챙겨 간 양</th><th class="stats-qty">쓴 양</th><th class="stats-qty">남은 양</th>
-                <th class="stats-qty">기부량</th><th class="stats-qty">하루 평균</th>
+                <th>진료과</th>
+                ${reportData.age_groups.map((g) => `<th class="stats-qty">${g.label}</th>`).join('')}
+                <th class="stats-qty">합계</th><th class="report-bar-col"></th>
             </tr></thead>
-            <tbody>${drug.prep.map((r) => `
-                <tr${r.allocated_qty > 0 && r.remaining_qty === 0 ? ' class="is-used-up"' : ''}>
-                    <td>${escapeHtml(r.cat1_name)}</td><td>${escapeHtml(r.drug_name)}</td>
-                    <td class="stats-qty">${r.allocated_qty}</td><td class="stats-qty">${r.used_qty}</td>
-                    <td class="stats-qty">${r.remaining_qty}</td><td class="stats-qty">${r.donated_qty}</td>
-                    <td class="stats-qty">${r.daily_avg}</td>
+            <tbody>${rows.map((d) => `
+                <tr>
+                    <td>${escapeHtml(d.name)}</td>
+                    ${reportData.age_groups.map((g) => `<td class="stats-qty">${d[g.key]}</td>`).join('')}
+                    <td class="stats-qty">${d.total}</td>
+                    <td class="report-bar-col">${barHtml(d.total, max)}</td>
                 </tr>`).join('')}
             </tbody>
         </table>`;
 }
 
-async function loadStats(mission) {
-    const seq = ++statsRequestSeq;
-    byId('stats-mission-label').textContent = `${mission.country} · ${missionPeriodLabel(mission)} 미션`;
-    try {
-        const [visit, drug, surgery] = await Promise.all([
-            apiFetch(`/manage/visits/stats/?mission=${mission.id}`),
-            apiFetch(`/manage/drug-stats/?mission=${mission.id}`),
-            apiFetch(`/manage/surgery-stats/?mission=${mission.id}`),
-        ]);
-        if (seq !== statsRequestSeq) return;   // 그 사이 다른 미션을 골랐다
-        statsData = { visit, drug, surgery };
-        renderStatsSummary(visit);
-        renderVisitStatsTable(visit);
-        renderCategoryStats();
-        renderDepartmentStats(drug);
-        renderPrepTable(drug);
-        renderDailyStats(visit.daily);
-        renderDoctorStats(visit.doctors, visit.doctors_others);
-        renderSurgeryStats(surgery);
-    } catch (err) {
-        if (seq !== statsRequestSeq) return;
-        statsData = null;
-        byId('admin-stats-summary').innerHTML = '';
-        byId('visit-stats-table').innerHTML = `<p class="empty-text is-error">${escapeHtml(err.message)}</p>`;
-        ['category-stats-table', 'department-stats', 'prep-table', 'daily-stats-table', 'daily-print-all', 'doctor-stats',
-         'surgery-summary', 'surgery-list-table', 'surgery-list-print', 'surgery-daily-table', 'surgery-procedure-table', 'surgery-surgeon-table']
-            .forEach((id) => { byId(id).innerHTML = ''; });
-        byId('daily-day-summary').hidden = true;
-    }
-}
-
-TAB_LOADERS.stats = loadStats;
-
-// ----- 날짜별 환자 수 -----
-
-const DAILY_COLUMNS = [
-    ['registered', '등록'], ['done', '진료 완료'], ['dispensed', '약 수령'],
-    ['child', '소아'], ['adult', '성인'], ['male', '남'], ['female', '여'],
-];
-
-let dailyData = null;    // { rows: [{date, registered, ..., by_department, by_age_sex}], total } - 서버 응답 그대로
-
-// 전체 날짜 요약표 - 날짜마다 등록·진료 완료·약 수령·소아·성인·남·여, 맨 아래 합계
-function dailyOverviewHtml(daily) {
-    const cells = (row) => DAILY_COLUMNS.map(([key]) => `<td class="stats-qty">${row[key]}</td>`).join('');
-    return `
-        <table class="stats-table">
-            <thead><tr>
-                <th>날짜</th>${DAILY_COLUMNS.map(([, label]) => `<th class="stats-qty">${label}</th>`).join('')}
-            </tr></thead>
-            <tbody>
-                ${daily.rows.map((r) => `<tr><td class="nowrap">${escapeHtml(r.date)}</td>${cells(r)}</tr>`).join('')}
-                <tr class="is-total"><td>합계 (${daily.rows.length}일)</td>${cells(daily.total)}</tr>
-            </tbody>
-        </table>`;
-}
-
-const DAILY_ALL = 'all';    // 날짜 드롭다운의 '전체 기간'
-
-function renderDailyStats(daily) {
-    dailyData = daily;
-    const select = byId('daily-date');
-    // 고르던 날짜가 이 미션에도 있으면 그대로, 아니면 가장 최근 진료 날짜(진료가 없으면 가장 최근 날짜)
-    const latestDone = [...daily.rows].reverse().find((r) => r.done > 0) || daily.rows[daily.rows.length - 1];
-    const keep = select.value === DAILY_ALL || daily.rows.some((r) => r.date === select.value)
-        ? select.value
-        : (latestDone ? latestDone.date : DAILY_ALL);
-    select.innerHTML = [...daily.rows].reverse().map((r) =>
-        `<option value="${escapeHtml(r.date)}"${r.date === keep ? ' selected' : ''}>${escapeHtml(r.date)} · 진료 ${r.done}명</option>`,
-    ).join('') + `<option value="${DAILY_ALL}"${keep === DAILY_ALL ? ' selected' : ''}>전체 기간</option>`;
-
-    // 인쇄용: 전체 요약 + 진료가 있던 날마다 진료과 표
-    byId('daily-print-all').innerHTML = daily.rows.length === 0 ? '' : dailyOverviewHtml(daily) + daily.rows
-        .filter((r) => r.done > 0)
-        .map((r) => `<h3 class="daily-print-date">${escapeHtml(r.date)} · 진료 ${r.done}명</h3>
-                     ${deptAgeSexTableHtml(r.by_department, r.by_age_sex)}`)
-        .join('');
-    renderDailyView();
-}
-
-// 드롭다운에서 고른 날짜 - 그날 숫자 4칸 + 진료과 × 소아/성인 × 성별 표.
-// '전체 기간'이면 전체 숫자 + 전체 진료과 표(환자 통계와 같음) + 날짜마다 등록·진료 완료·약 수령 요약표
-function renderDailyView() {
-    const summary = byId('daily-day-summary');
-    if (!dailyData || dailyData.rows.length === 0) {
-        summary.hidden = true;
-        byId('daily-stats-table').innerHTML = emptyRowHtml('아직 등록된 환자가 없습니다.');
-        return;
-    }
-    const isAll = byId('daily-date').value === DAILY_ALL;
-    const day = isAll ? dailyData.total : dailyData.rows.find((r) => r.date === byId('daily-date').value);
-    if (!day) return;
-    summary.hidden = false;
-    summary.innerHTML = [
-        statTileHtml('등록', day.registered, '명'),
-        statTileHtml('진료 완료', day.done, '명'),
-        statTileHtml('약 수령', day.dispensed, '명'),
-        statTileHtml('소아 / 성인', `${day.child} / ${day.adult}`, '명'),
-    ].join('');
-    byId('daily-stats-table').innerHTML = isAll
-        ? deptAgeSexTableHtml(statsData.visit.rows, statsData.visit.by_age_sex)
-          + `<h3 class="daily-sub-title">날짜마다 한눈에</h3>${dailyOverviewHtml(dailyData)}`
-        : deptAgeSexTableHtml(day.by_department, day.by_age_sex);
-}
-
-byId('daily-date').addEventListener('change', renderDailyView);
-
-// ----- 의사별 진료 수 (펼치면 진료과별) -----
-
-// others: 진료팀·수술팀이 아닌 계정(관리자 테스트 등)이 쓴 처방 - 의사별에서 빼고 건수만 알려준다
-// 수술팀 의사는 '수술' 표시 + 집도의로 적힌 수술·드레싱 건수
-function renderDoctorStats(doctors, others) {
-    const note = others && others.prescriptions > 0
-        ? `<p class="modal-note doctor-others-note">진료팀·수술팀이 아닌 계정(${escapeHtml(others.names.join(', '))})이 쓴 처방
-               ${others.prescriptions}건(환자 ${others.patients}명)은 의사별에 넣지 않았습니다. 환자 통계에는 들어갑니다.</p>`
-        : '';
+// 의사별 - 한 줄에 한 사람, 진료과별은 줄 안에 글자로 (펼치지 않아도 보이게)
+function renderDoctors() {
+    const doctors = reportData.doctors;
     if (doctors.length === 0) {
-        byId('doctor-stats').innerHTML = emptyRowHtml('이 미션에 진료팀·수술팀 의사가 없습니다.') + note;
+        byId('report-doctors').innerHTML = emptyRowHtml('이 미션에 진료팀·수술팀 의사가 없습니다.');
         return;
     }
-    byId('doctor-stats').innerHTML = note + doctors.map((d) => `
-        <details class="dept-row">
-            <summary>
-                <span class="dept-name">${doctorLabel(d.name, d.department_code)}${d.is_surgeon ? ' <span class="doctor-tag dressing-tag">수술</span>' : ''}</span>
-                <span class="dept-numbers">환자 <strong>${d.patients}</strong>명 · 처방 ${d.prescriptions}건 · 소아 ${d.child} · 성인 ${d.adult}${d.is_surgeon ? ` · 수술 ${d.surgeries} · 드레싱 ${d.dressings}` : ''}</span>
-            </summary>
-            ${d.departments.length === 0
-                ? emptyRowHtml('진료 완료된 환자가 없습니다.')
-                : `<table class="stats-table"><tbody>${d.departments.map((x) => `
-                       <tr><td>${escapeHtml(x.name)}</td><td class="stats-qty">${x.count}명</td></tr>`).join('')}
-                   </tbody></table>`}
-        </details>`).join('');
+    const hasSurgeon = doctors.some((d) => d.is_surgeon);
+    const others = reportData.doctors_others > 0
+        ? `<p class="report-foot">진료팀·수술팀이 아닌 계정(관리자 등)이 본 ${reportData.doctors_others}명은 의사별에 넣지 않았습니다.</p>`
+        : '';
+    byId('report-doctors').innerHTML = `
+        <div class="table-scroll">
+            <table class="stats-table report-table">
+                <thead><tr>
+                    <th>의사</th><th class="stats-qty">환자</th>
+                    ${reportData.age_groups.map((g) => `<th class="stats-qty">${g.label}</th>`).join('')}
+                    <th>진료과</th>
+                    ${hasSurgeon ? '<th class="stats-qty">수술</th><th class="stats-qty">드레싱</th>' : ''}
+                </tr></thead>
+                <tbody>${doctors.map((d) => `
+                    <tr>
+                        <td>${doctorLabel(d.name, d.department_code)}${d.is_surgeon ? ' <span class="doctor-tag dressing-tag">수술</span>' : ''}</td>
+                        <td class="stats-qty">${d.patients}</td>
+                        ${reportData.age_groups.map((g) => `<td class="stats-qty">${d[g.key]}</td>`).join('')}
+                        <td class="report-dept-list">${d.departments.map((x) => `${escapeHtml(x.name)} ${x.count}`).join(' · ') || '–'}</td>
+                        ${hasSurgeon ? (d.is_surgeon
+                            ? `<td class="stats-qty">${d.surgeries}</td><td class="stats-qty">${d.dressings}</td>`
+                            : '<td class="stats-qty">–</td><td class="stats-qty">–</td>') : ''}
+                    </tr>`).join('')}
+                </tbody>
+            </table>
+        </div>${others}`;
 }
 
-// ----- 수술 (수술 리스트 - 예전 종이 양식 칸, 날짜별·수술명별·집도의별) -----
+// 수술 - 건수 + 수술명별, 수술 리스트(OP list 양식)는 접어 둔다. 미션에 수술·드레싱 기록이 하나도 없으면 카드를 숨긴다
+function renderSurgery() {
+    const card = byId('report-surgery-card');
+    const any = surgeryData && (surgeryData.total.surgeries + surgeryData.total.dressings) > 0;
+    card.hidden = !any;
+    if (!any) return;
+    const s = reportData.surgery;
+    byId('report-surgery').innerHTML = `
+        <p class="report-line">수술 <strong>${s.surgeries}</strong>건 · 수술 환자 <strong>${s.patients}</strong>명 · 드레싱 <strong>${s.dressings}</strong>건</p>
+        ${s.by_procedure.length === 0 ? '' : `
+            <table class="stats-table report-table">
+                <thead><tr><th>수술명</th><th class="stats-qty">건수</th></tr></thead>
+                <tbody>${s.by_procedure.map((p) => `
+                    <tr><td>${escapeHtml(p.name)}</td><td class="stats-qty">${p.count}</td></tr>`).join('')}
+                </tbody>
+            </table>`}`;
+    const list = reportDate ? surgeryData.surgeries.filter((r) => r.date === reportDate) : surgeryData.surgeries;
+    byId('surgery-list-count').textContent = `${list.length}건`;
+    byId('surgery-list-table').innerHTML = surgeryListHtml(list, !reportDate);
+}
 
-let surgeryData = null;     // 서버 응답 그대로 { surgeries, daily, by_procedure, by_surgeon, total }
-const SURGERY_ALL = 'all';  // 날짜 드롭다운의 '전체 기간'
-
-// 수술 리스트 표 - withDate면 전체 연번·일자 칸을 붙인다 ('전체 기간'·인쇄)
+// 수술 리스트 표 (예전 종이 양식 OP list 칸) - withDate면 전체 연번·일자 칸을 붙인다 (전체 기간)
 // 짧은 칸(.col-fit)은 내용만큼만 좁게, 숫자 칸(.col-num)은 가운데. 남는 폭은 진단명·수술명·비고가 쓴다
 function surgeryListHtml(rows, withDate) {
-    if (rows.length === 0) return emptyRowHtml('수술 기록이 없습니다.');
+    if (rows.length === 0) return emptyRowHtml('이날 수술 기록이 없습니다.');
     const num = 'col-fit col-num';
     return `
         <table class="stats-table surgery-list">
@@ -393,61 +434,112 @@ function surgeryListHtml(rows, withDate) {
         </table>`;
 }
 
-function renderSurgeryStats(data) {
-    surgeryData = data;
-    const t = data.total;
-    byId('surgery-summary').innerHTML = [
-        statTileHtml('수술', t.surgeries, '건'),
-        statTileHtml('수술 환자', t.patients, '명'),
-        statTileHtml('드레싱', t.dressings, '건'),
-        statTileHtml('수술한 날', t.days, '일'),
-    ].join('');
+// 기간 칩·일자별 막대를 누르면 그날로 (전체 기간 칩은 data-date="")
+['report-dates', 'report-daily'].forEach((id) => {
+    byId(id).addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-date]');
+        if (btn) selectReportDate(btn.dataset.date || null);
+    });
+});
 
-    // 날짜 드롭다운: 수술이 있던 날(최근이 위) + 전체 기간. 고르던 날짜가 있으면 유지, 없으면 가장 최근
-    const select = byId('surgery-date');
-    const days = data.daily.filter((d) => d.surgeries > 0);
-    const keep = select.value === SURGERY_ALL || days.some((d) => d.date === select.value)
-        ? select.value
-        : (days.length ? days[days.length - 1].date : SURGERY_ALL);
-    select.innerHTML = [...days].reverse().map((d) =>
-        `<option value="${escapeHtml(d.date)}"${d.date === keep ? ' selected' : ''}>${escapeHtml(d.date)} · 수술 ${d.surgeries}건</option>`,
-    ).join('') + `<option value="${SURGERY_ALL}"${keep === SURGERY_ALL ? ' selected' : ''}>전체 기간</option>`;
-    renderSurgeryList();
-    byId('surgery-list-print').innerHTML = surgeryListHtml(data.surgeries, true);
+byId('report-date-select').addEventListener('change', (e) => selectReportDate(e.target.value || null));
 
-    byId('surgery-daily-table').innerHTML = data.daily.length === 0 ? emptyRowHtml('수술·드레싱 기록이 없습니다.') : `
+// ----- 접힘: 약 사용 · 다음 미션 준비 (미션 전체, 수령된 약 기준) -----
+
+function renderDrugSection() {
+    renderCategoryStats();
+    renderDepartmentDrugs();
+    renderPrepTable();
+}
+
+function renderCategoryStats() {
+    byId('category-tabs').querySelectorAll('.tab-button').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.level === categoryLevel);
+    });
+    if (!drugData) return;
+    const rows = categoryLevel === 'cat1' ? drugData.by_cat1 : drugData.by_cat2;
+    byId('category-stats-table').innerHTML = rows.length === 0
+        ? emptyRowHtml('아직 수령 처리된 약이 없습니다.')
+        : `<table class="stats-table">
+               <thead><tr><th>${categoryLevel === 'cat1' ? '분류' : '세부 분류'}</th>
+                   <th class="stats-qty">사용량</th><th class="stats-qty">약 종수</th></tr></thead>
+               <tbody>${rows.map((r) => `
+                   <tr><td>${escapeHtml(r.name)}</td>
+                       <td class="stats-qty">${r.total_quantity}</td><td class="stats-qty">${r.drug_kinds}</td></tr>`).join('')}
+               </tbody>
+           </table>`;
+}
+
+// 진료과마다 펼치면 그 과에서 쓴 약 목록 (<details>)
+function renderDepartmentDrugs() {
+    if (drugData.by_department.length === 0) {
+        byId('department-stats').innerHTML = emptyRowHtml('아직 수령 처리된 약이 없습니다.');
+        return;
+    }
+    byId('department-stats').innerHTML = drugData.by_department.map((d) => {
+        const drugs = drugData.department_drugs.filter((x) => x.department === d.name);
+        return `
+            <details class="dept-row">
+                <summary>
+                    <span class="dept-name">${escapeHtml(d.name)}</span>
+                    <span class="dept-numbers">사용량 <strong>${d.total_quantity}</strong> · 약 ${d.drug_kinds}종 · 환자 ${d.patients}명</span>
+                </summary>
+                <table class="stats-table">
+                    <tbody>${drugs.map((x) => `
+                        <tr><td>${escapeHtml(x.drug_name)}</td><td class="stats-qty">${x.total_quantity}</td></tr>`).join('')}
+                    </tbody>
+                </table>
+            </details>`;
+    }).join('');
+}
+
+function renderPrepTable() {
+    byId('prep-days').textContent = `진료한 날 ${drugData.days_worked}일`;
+    if (drugData.prep.length === 0) {
+        byId('prep-table').innerHTML = emptyRowHtml('이 미션에 배분된 재고가 없습니다.');
+        return;
+    }
+    byId('prep-table').innerHTML = `
         <table class="stats-table">
-            <thead><tr><th>날짜</th><th class="stats-qty">수술</th><th class="stats-qty">드레싱</th></tr></thead>
-            <tbody>
-                ${data.daily.map((d) => `<tr><td class="nowrap">${escapeHtml(d.date)}</td>
-                    <td class="stats-qty">${d.surgeries}</td><td class="stats-qty">${d.dressings}</td></tr>`).join('')}
-                <tr class="is-total"><td>합계</td><td class="stats-qty">${t.surgeries}</td><td class="stats-qty">${t.dressings}</td></tr>
-            </tbody>
-        </table>`;
-
-    byId('surgery-procedure-table').innerHTML = data.by_procedure.length === 0 ? emptyRowHtml('수술 기록이 없습니다.') : `
-        <table class="stats-table"><tbody>
-            ${data.by_procedure.map((p) => `<tr><td>${escapeHtml(p.name)}</td><td class="stats-qty">${p.count}건</td></tr>`).join('')}
-        </tbody></table>`;
-
-    byId('surgery-surgeon-table').innerHTML = data.by_surgeon.length === 0 ? emptyRowHtml('수술·드레싱 기록이 없습니다.') : `
-        <table class="stats-table">
-            <thead><tr><th>집도의</th><th class="stats-qty">수술</th><th class="stats-qty">드레싱</th></tr></thead>
-            <tbody>${data.by_surgeon.map((d) => `<tr><td>${escapeHtml(d.name)}</td>
-                <td class="stats-qty">${d.surgeries}</td><td class="stats-qty">${d.dressings}</td></tr>`).join('')}
+            <thead><tr>
+                <th>분류</th><th>약</th>
+                <th class="stats-qty">챙겨 간 양</th><th class="stats-qty">쓴 양</th><th class="stats-qty">남은 양</th>
+                <th class="stats-qty">기부량</th><th class="stats-qty">하루 평균</th>
+            </tr></thead>
+            <tbody>${drugData.prep.map((r) => `
+                <tr${r.allocated_qty > 0 && r.remaining_qty === 0 ? ' class="is-used-up"' : ''}>
+                    <td>${escapeHtml(r.cat1_name)}</td><td>${escapeHtml(r.drug_name)}</td>
+                    <td class="stats-qty">${r.allocated_qty}</td><td class="stats-qty">${r.used_qty}</td>
+                    <td class="stats-qty">${r.remaining_qty}</td><td class="stats-qty">${r.donated_qty}</td>
+                    <td class="stats-qty">${r.daily_avg}</td>
+                </tr>`).join('')}
             </tbody>
         </table>`;
 }
 
-function renderSurgeryList() {
-    if (!surgeryData) return;
-    const date = byId('surgery-date').value;
-    byId('surgery-list-table').innerHTML = date === SURGERY_ALL
-        ? surgeryListHtml(surgeryData.surgeries, true)
-        : surgeryListHtml(surgeryData.surgeries.filter((r) => r.date === date), false);
-}
+byId('category-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('.tab-button');
+    if (!btn) return;
+    categoryLevel = btn.dataset.level;
+    renderCategoryStats();
+});
 
-byId('surgery-date').addEventListener('change', renderSurgeryList);
+// ----- 버튼: PDF로 저장 (브라우저 인쇄 → 'PDF로 저장') · 엑셀 -----
+// 화면에 보이는 그대로 찍는다(고른 기간, 펼친 것만). 접힌 약·수술 리스트는 펼친 뒤 저장하면 같이 찍힌다.
+
+byId('stats-print-btn').addEventListener('click', () => {
+    if (!currentMission || !reportData) {
+        showToast('통계를 불러온 뒤에 저장할 수 있습니다.', true);
+        return;
+    }
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const scope = reportDate ? `${shortDateLabel(reportDate)} 하루` : '전체 기간';
+    byId('stats-print-head').innerHTML = `
+        <h1>${escapeHtml(currentMission.country)} 의료선교 진료 보고 · ${scope}</h1>
+        <p>${escapeHtml(byId('stats-mission-label').textContent)} · 출력 ${todayStr()} ${pad(now.getHours())}:${pad(now.getMinutes())}</p>`;
+    window.print();
+});
 
 byId('surgery-export-btn').addEventListener('click', async () => {
     if (!currentMission) return;
@@ -462,58 +554,6 @@ byId('surgery-export-btn').addEventListener('click', async () => {
         btn.disabled = false;
         btn.textContent = '수술 리스트 엑셀';
     }
-});
-
-// ----- 통계 종류 드롭다운 (마지막으로 본 것 기억) -----
-
-const STATS_TAB_KEY = 'admin_stats_tab';
-const STATS_TABS = ['patients', 'daily', 'doctors', 'surgery', 'drugs', 'prep'];
-
-function showStatsTab(tab) {
-    const active = STATS_TABS.includes(tab) ? tab : 'patients';
-    localStorage.setItem(STATS_TAB_KEY, active);
-    byId('stats-view').value = active;
-    document.querySelectorAll('[data-stats-panel]').forEach((panel) => {
-        panel.hidden = panel.dataset.statsPanel !== active;
-    });
-}
-
-byId('stats-view').addEventListener('change', () => showStatsTab(byId('stats-view').value));
-showStatsTab(loadSaved(STATS_TAB_KEY));
-
-// ----- PDF로 저장 (브라우저 인쇄 → 'PDF로 저장') -----
-// 인쇄할 때는 작은 탭과 상관없이 통계 전부를 찍는다(admin.css의 @media print). 펼치는 줄도 전부 펼친다.
-
-let printOpened = [];   // 인쇄하려고 펼친 <details> - 끝나면 다시 접는다
-
-byId('stats-print-btn').addEventListener('click', () => {
-    if (!currentMission || !statsData) {
-        showToast('통계를 불러온 뒤에 저장할 수 있습니다.', true);
-        return;
-    }
-    const now = new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    byId('stats-print-head').innerHTML = `
-        <h1>${escapeHtml(currentMission.country)} 미션 통계</h1>
-        <p>${missionPeriodLabel(currentMission)} · 출력 ${todayStr()} ${pad(now.getHours())}:${pad(now.getMinutes())}</p>`;
-    window.print();
-});
-
-window.addEventListener('beforeprint', () => {
-    printOpened = [...byId('tab-stats').querySelectorAll('details:not([open])')];
-    printOpened.forEach((d) => { d.open = true; });
-});
-
-window.addEventListener('afterprint', () => {
-    printOpened.forEach((d) => { d.open = false; });
-    printOpened = [];
-});
-
-byId('category-tabs').addEventListener('click', (e) => {
-    const btn = e.target.closest('.tab-button');
-    if (!btn) return;
-    categoryLevel = btn.dataset.level;
-    renderCategoryStats();
 });
 
 byId('stats-export-btn').addEventListener('click', async () => {

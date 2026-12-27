@@ -80,28 +80,6 @@
     gap: 8px;
 }
 
-/* 통계 종류 드롭다운 */
-.stats-view-bar {
-    max-width: 320px;
-    margin-bottom: 16px;
-}
-
-.stats-view-bar .field-input {
-    margin-bottom: 0;
-}
-
-/* 날짜별 카드 머리의 날짜 드롭다운 */
-.card-head .daily-date-select {
-    width: auto;
-    min-width: 220px;
-    margin: 0;
-}
-
-/* 고른 날짜의 요약 숫자 - 카드 안이라 아래 여백만 */
-#daily-day-summary {
-    margin-bottom: 14px;
-}
-
 /* 수술 리스트 표 - 짧은 칸은 내용만큼만(width 1% + 줄바꿈 없음), 남는 폭은 진단명·수술명·비고 */
 .surgery-list .col-fit {
     width: 1%;
@@ -113,28 +91,6 @@
 .surgery-list .col-num {
     text-align: center;
     font-variant-numeric: tabular-nums;
-}
-
-/* 인쇄용 날짜별 전체(요약 + 날짜마다 진료과 표) - 화면에서는 숨김 */
-.daily-print-all {
-    display: none;
-}
-
-/* '전체 기간'의 날짜별 요약표 제목 */
-.daily-sub-title {
-    margin: 22px 0 6px;
-    font-size: 14px;
-    font-weight: 600;
-}
-
-/* 의사별 - 진료팀이 아닌 계정이 쓴 처방 안내 */
-.doctor-others-note {
-    margin-bottom: 8px;
-}
-
-.daily-print-date {
-    margin: 14px 0 4px;
-    font-size: 13px;
 }
 
 /* PDF(인쇄)에만 보이는 머리말 */
@@ -151,6 +107,278 @@
 .mini-tabs .tab-button {
     padding: 0 12px;
     font-size: 13px;
+}
+
+/* ---------- 통계 - 한 장 보고서 ---------- */
+
+/* 기간 칩 (전체 기간 | 날짜마다) */
+.report-dates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 16px;
+}
+
+/* 폰에서는 칩 대신 드롭다운 (날짜가 많으면 칩이 여러 줄이 되어 한참 내려야 해서) */
+.report-date-select {
+    display: none;
+}
+
+@media (max-width: 640px) {
+    .report-dates {
+        display: none;
+    }
+
+    .report-date-select {
+        display: block;
+        margin-bottom: 16px;
+    }
+}
+
+.report-date-chip {
+    min-height: 44px;
+    padding: 0 14px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    font-size: 14px;
+    color: var(--color-text);
+    font-variant-numeric: tabular-nums;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.report-date-chip.active {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: #fff;
+    font-weight: 600;
+}
+
+/* 숫자 칸 아래 작은 보조 글자 (전 진료일 대비 등) */
+.stat-tile-sub {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--color-text-muted);
+}
+
+/* 카드 제목 옆 회색 한 줄 (기준 안내) */
+.card-note {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--color-text-muted);
+}
+
+/* 연령·성별 | 진료과별 - 넓은 화면에서 두 칸 */
+.report-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 20px;
+}
+
+@media (max-width: 860px) {
+    .report-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* 막대 (일자별·연령·진료과) */
+.report-bar {
+    display: inline-block;
+    width: 100%;
+    height: 10px;
+    background: var(--color-bg);
+    border-radius: 999px;
+    overflow: hidden;
+    vertical-align: middle;
+}
+
+.report-bar-fill {
+    display: block;
+    height: 100%;
+    background: var(--color-accent);
+    border-radius: 999px;
+    opacity: 0.75;
+}
+
+/* 보고서 표 - 숫자 칸은 좁게(공용 .stats-qty는 90px) */
+.report-table .stats-qty {
+    width: 56px;
+}
+
+.report-table .report-bar-col {
+    width: 28%;
+    min-width: 80px;
+}
+
+.report-bar-col .report-bar {
+    width: calc(100% - 40px);
+}
+
+.report-pct {
+    display: inline-block;
+    width: 38px;
+    text-align: right;
+    font-size: 12px;
+    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.report-range {
+    margin-left: 4px;
+    font-size: 12px;
+    color: var(--color-text-muted);
+}
+
+.report-dept-list {
+    font-size: 13px;
+    color: var(--color-text-muted);
+}
+
+/* 일자별 진료 인원 - 한 줄 = 날짜 · 막대 · 숫자 · 소아/성인/노년 (누르면 그날로) */
+.report-daily {
+    display: flex;
+    flex-direction: column;
+}
+
+.report-daily-row {
+    display: grid;
+    grid-template-columns: 76px 1fr 64px minmax(0, 190px);
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 4px 8px;
+    background: none;
+    border: none;
+    border-radius: 10px;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+}
+
+.report-daily-row:hover {
+    background: var(--color-bg);
+}
+
+.report-daily-row.active {
+    background: var(--color-bg);
+    box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.report-daily-row.active .report-bar-fill {
+    opacity: 1;
+}
+
+.report-daily-date {
+    font-size: 14px;
+    color: var(--color-text);
+}
+
+.report-daily-num {
+    text-align: right;
+    font-size: 13px;
+    color: var(--color-text-muted);
+}
+
+.report-daily-num strong {
+    font-size: 15px;
+    color: var(--color-text);
+}
+
+.report-daily-sub {
+    font-size: 12px;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.report-daily-total {
+    margin-top: 6px;
+    padding: 10px 8px 0;
+    border-top: 1px solid var(--color-border);
+    text-align: right;
+    font-size: 13px;
+    color: var(--color-text-muted);
+}
+
+.report-daily-total strong {
+    font-size: 15px;
+    color: var(--color-text);
+}
+
+@media (max-width: 640px) {
+    .report-daily-row {
+        grid-template-columns: 64px 1fr 52px;
+    }
+
+    .report-daily-sub {
+        display: none;
+    }
+}
+
+/* 수술 카드 - 건수 한 줄 */
+.report-line {
+    margin-bottom: 10px;
+    font-size: 14px;
+    color: var(--color-text-muted);
+}
+
+.report-line strong {
+    font-size: 16px;
+    color: var(--color-text);
+}
+
+/* 표 아래 작은 안내 (의사별에서 뺀 계정 등) */
+.report-foot {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--color-text-muted);
+}
+
+/* 접어 두는 부분 (수술 리스트, 약 사용·다음 미션 준비) */
+.report-fold > summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    min-height: 44px;
+    cursor: pointer;
+    list-style: none;
+    font-weight: 600;
+}
+
+.report-fold > summary::-webkit-details-marker {
+    display: none;
+}
+
+.report-fold > summary::before {
+    content: '›';
+    width: 12px;
+    font-size: 18px;
+    color: var(--color-text-muted);
+    transition: transform 0.15s ease;
+}
+
+.report-fold[open] > summary::before {
+    transform: rotate(90deg);
+}
+
+#report-surgery-card .report-fold {
+    margin-top: 12px;
+    border-top: 1px solid var(--color-border);
+}
+
+.report-drugs > summary {
+    font-size: 16px;
+}
+
+.report-sub {
+    margin-top: 18px;
+}
+
+.report-sub-title {
+    font-size: 15px;
+    font-weight: 600;
 }
 
 /* 합계 행 */
@@ -689,11 +917,12 @@
     #main-tabs,
     #mission-bar,
     .stats-head,
-    .stats-view-bar,
-    .daily-date-select,
-    .daily-screen,
+    .report-dates,
+    .report-date-select,
     #surgery-export-btn,
     .mini-tabs,
+    .report-fold:not([open]),
+    .card-note,
     .toast,
     .section-hint {
         display: none !important;
@@ -719,12 +948,20 @@
         color: var(--color-text-muted);
     }
 
-    #tab-stats .stats-panel[hidden] {
-        display: block !important;
+    /* 일자별 막대에서 고른 날 테두리는 종이에 안 찍는다 */
+    .report-daily-row.active {
+        box-shadow: none;
     }
 
-    .daily-print-all {
-        display: block;
+    .report-fold > summary::before {
+        display: none;
+    }
+
+    /* 막대 색은 인쇄에서도 그대로 */
+    .report-bar,
+    .report-bar-fill {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
     }
 
     #tab-stats .card {

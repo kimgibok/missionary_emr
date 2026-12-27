@@ -10,9 +10,12 @@ const ROLE_NAV_ITEMS = [
 function renderNav() {
     const isSuperuser = localStorage.getItem('is_superuser') === 'true';
     const navLinks = document.getElementById('nav-links');
-    const navUser = document.getElementById('nav-user');
+    const name = localStorage.getItem('user_name') || '';
 
-    navUser.textContent = localStorage.getItem('user_name') || '';
+    // PC는 이름 글자, 폰은 계정 버튼(첫 글자) + 펼치는 창의 이름
+    document.getElementById('nav-user').textContent = name;
+    document.getElementById('nav-account-name').textContent = name;
+    document.getElementById('nav-account-initial').textContent = name.trim().charAt(0) || '나';
 
     if (!isSuperuser) {
         navLinks.innerHTML = '';
@@ -23,6 +26,10 @@ function renderNav() {
         const isActive = window.location.pathname === item.href;
         return `<a class="nav-link${isActive ? ' active' : ''}" href="${item.href}">${item.label}</a>`;
     }).join('');
+
+    // 폰에서 팀 메뉴가 가로로 넘어갈 때 지금 페이지(예: 맨 끝 '관리자')가 보이게
+    const active = navLinks.querySelector('.nav-link.active');
+    if (active) active.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
 
 function logout() {
@@ -32,7 +39,26 @@ function logout() {
     });
 }
 
+// ----- 폰: 계정 버튼 → 이름 + 로그아웃 창 (바깥을 누르거나 Esc면 닫힘) -----
+
+function setAccountMenu(open) {
+    document.getElementById('nav-account-menu').hidden = !open;
+    document.getElementById('nav-account-btn').setAttribute('aria-expanded', String(open));
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     renderNav();
     document.getElementById('nav-logout-btn').addEventListener('click', logout);
+    document.getElementById('nav-menu-logout-btn').addEventListener('click', logout);
+
+    document.getElementById('nav-account-btn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        setAccountMenu(document.getElementById('nav-account-menu').hidden);
+    });
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('#nav-account-menu')) setAccountMenu(false);
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') setAccountMenu(false);
+    });
 });

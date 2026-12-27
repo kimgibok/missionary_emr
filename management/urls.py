@@ -5,7 +5,7 @@ from .views import (
     DrugCategory1ViewSet, DrugCategory2ViewSet, DrugViewSet, DrugBatchViewSet, MissionStockViewSet,
     MissionListView, VisitStatsView, DrugStatsView, MissionStockExportView, StockAdjustmentListView, SiteConfigView,
     DrugInfoStatusView, DrugInfoSearchView, DrugInfoMatchView, DrugInfoDetailView,
-    SurgeryStatsView, SurgeryListExportView,
+    SurgeryStatsView, SurgeryListExportView, ReportView,
 )
 
 router = DefaultRouter()
@@ -18,6 +18,7 @@ router.register('mission-stocks', MissionStockViewSet, basename='missionstock-ad
 # 고정 경로(export/ 등)는 라우터 URL(mission-stocks/<pk>/)보다 먼저 둔다
 urlpatterns = [
     path('missions/', MissionListView.as_view(), name='mission-list'),
+    path('report/', ReportView.as_view(), name='report'),
     path('visits/stats/', VisitStatsView.as_view(), name='visit-stats'),
     path('drug-stats/', DrugStatsView.as_view(), name='drug-stats'),
     path('surgery-stats/', SurgeryStatsView.as_view(), name='surgery-stats'),
