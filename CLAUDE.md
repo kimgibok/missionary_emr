@@ -51,6 +51,7 @@ missionary_emr/
 │   ├─ middleware.py        SiteTimezoneMiddleware - 요청마다 현장 시간대(SiteConfig)를 timezone.activate()
 │   ├─ drug_excel.py        약품 엑셀 가져오기(DrugImporter - 표준 양식·옛 약품 리스트 양식)·내보내기(export_workbook) - 관리자 API와 커맨드 공용
 │   ├─ management/commands/import_drugs.py   drug_excel을 부르는 커맨드 (기본 미리보기, --commit)
+│   ├─ management/commands/seed_test_data.py 테스트 서버용 가짜 데이터(빈 DB에서만) - 약 30종·테스트 미션·테스터 계정 13개(비밀번호는 실행 때 무작위로 한 번만 표시)·환자 40명·지난 3일 기록·오늘 대기
 │   ├─ templatetags/static_version.py   {% static_v %} - 정적 파일 주소에 ?v=수정시각 (캐시 자동 갱신)
 │   ├─ serializers.py / views.py / urls.py / admin.py
 ├─ management/              관리자 전용 API (모델 없음, clinic 모델을 import해서 사용)
@@ -280,7 +281,8 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 - **다음 순서 (2026-12 결정)**: 테스트 배포 먼저 → 피드백 하나씩 고치기. 테스트는 B(원격 테스트 서버, 테스터 5명 이상) → A(노트북+핫스팟 리허설). 피드백은 구글폼.
   1. ✅ **보안 1차** (12-27): 미션 범위·본인 배정(위 §6), 로그인 잠금 + [잠금 풀기], `ADMIN_URL`, 배포 설정(`USE_HTTPS`·개발용 키 차단), `requirements.txt`,
      `pip-audit`(Django 5.2.17→5.2.20, DRF 3.18.0→3.18.2로 올려 알려진 취약점 18개 해결), `innerHTML` 점검(미션 선택 화면 하나 고침).
-  2. **PythonAnywhere 무료로 테스트 배포**(사용자가 가입, 단계별 안내) - 테스트 미션·가짜 데이터·테스터 계정, **실제 환자 정보 넣지 말라고 안내**. 구글폼(이름·화면·종류·무엇을 했고 어떻게 됐나·스크린샷·급한 정도·기기).
+  2. **PythonAnywhere 무료로 테스트 배포**(12-27 진행 중: 가입·가상환경(`/usr/local/bin/python3.11` - `/usr/bin/python3.11`로 만들면 pip가 깨짐)·local_settings·Web 탭까지 함) -
+     서버 DB는 `migrate` → `seed_test_data` → `createsuperuser`로 만든다(이 PC의 DB는 올리지 않는다). 테스트 미션·가짜 데이터·테스터 계정, **실제 환자 정보 넣지 말라고 안내**. 구글폼(이름·화면·종류·무엇을 했고 어떻게 됐나·스크린샷·급한 정도·기기).
   3. 피드백 고치기(하나에 브랜치·PR 하나, 버전 태그 `v0.1-test` 등).
   4. 현장 실행 준비(waitress + whitenoise, `.bat` 실행, 자동 백업) → 리허설 A(노트북·핫스팟·영수증 프린터 `--kiosk-printing`).
   5. 보안 2차(전체 점검 + 운영 체크리스트: 핫스팟 비밀번호·BitLocker·백업 보관·미션 후 데이터 처리·감사 로그) → **DB 새로 시작**(백업 후 마스터만, 약은 새로) → 2월 마다가스카르.
