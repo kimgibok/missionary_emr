@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.permissions import BasePermission
 
@@ -16,6 +17,12 @@ def get_active_memberships(user):
 
 def has_role(user, role_names):
     return get_active_memberships(user).filter(role__name__in=role_names).exists()
+
+
+def current_mission_id(user):
+    """로그인한 유저의 현재 미션 id (views.get_current_mission과 같은 기준 - 여러 개면 첫 번째, 없으면 None)"""
+    membership = get_active_memberships(user).first()
+    return membership.mission_id if membership else None
 
 
 def role_permission(*role_names):
@@ -60,17 +67,17 @@ def is_surgeon(user, mission):
 # ----- 객체 단위 확인 (본인 배정·본인 처방 등) -----
 # 역할 클래스(IsClinicalTeam 등)와 함께 쓴다. 아래 함수·클래스는 역할 자체는 확인하지 않는다.
 
-def is_superuser_or_reception(user):
-    """배정을 자유롭게 추가·취소할 수 있는 사람 (superuser 또는 이번 미션의 접수팀)"""
-    return user.is_superuser or has_role(user, ['접수팀'])
-
-
 def can_add_assignment(user, visit):
     """
     이 방문에 의사를 배정(추가)할 수 있는지.
-    superuser·접수팀은 어느 방문이든 가능, 진료팀·수술팀은 그 방문에 '본인의 미완료 배정'이 있을 때만(전과).
+    superuser는 어느 방문이든, 접수팀은 이번 미션의 방문이면 가능,
+    진료팀·수술팀은 그 방문에 '본인의 미완료 배정'이 있을 때만(전과).
     """
-    if is_superuser_or_reception(user):
+    if user.is_superuser:
+        return True
+    if visit.mission_id != current_mission_id(user):    # 다른 미션의 방문
+        return False
+    if has_role(user, ['접수팀']):
         return True
     return visit.visit_departments.filter(user=user, is_done=False).exists()
 
@@ -84,17 +91,70 @@ class CanCancelAssignment(BasePermission):
 
     def has_object_permission(self, request, view, obj):
         user = request.user
-        return is_superuser_or_reception(user) or obj.assigned_by_id == user.id
+        if user.is_superuser:
+            return True
+        if obj.visit.mission_id != current_mission_id(user):    # 다른 미션의 배정
+            return False
+        return has_role(user, ['접수팀']) or obj.assigned_by_id == user.id
 
 
 def is_assigned_to_visit(user, visit_id):
-    """이 방문(환자)에 배정된 의사인지 - 같은 환자를 본 다른 의사의 처방을 읽을 때 사용. superuser는 항상 True."""
-    return user.is_superuser or VisitDepartment.objects.filter(visit_id=visit_id, user=user).exists()
+    """
+    이 방문(환자)에 배정된 의사인지 - 같은 환자를 본 다른 의사의 처방을 읽을 때 사용. superuser는 항상 True.
+    이번 미션의 방문만 (지난 미션의 내 환자는 이제 못 연다)
+    """
+    if user.is_superuser:
+        return True
+    return VisitDepartment.objects.filter(
+        visit_id=visit_id, user=user, visit__mission_id=current_mission_id(user),
+    ).exists()
 
 
 def owns_visit_department(user, visit_department):
-    """그 배정을 받은 의사 본인이면 True. superuser는 항상 True."""
-    return user.is_superuser or visit_department.user_id == user.id
+    """그 배정을 받은 의사 본인 + 이번 미션의 배정이면 True. superuser는 항상 True."""
+    if user.is_superuser:
+        return True
+    return (
+        visit_department.user_id == user.id
+        and visit_department.visit.mission_id == current_mission_id(user)
+    )
+
+
+# ----- 미션 범위 (보안 1차 2026-12-27) -----
+# 번호(pk)만 알면 다른 미션의 환자·방문이 열리던 것을 막는다. 범위 밖이면 404(있는지조차 안 알려 줌).
+# 안내팀·접수팀 = 이번 미션 전체 / 진료팀·수술팀 = 이번 미션에서 본인에게 배정된 환자만 / superuser = 전부
+
+def scope_patients(user, qs):
+    """
+    환자 목록·상세에서 볼 수 있는 환자.
+    안내·접수팀은 이번 미션에 온 환자 + 아직 방문이 하나도 없는 환자(신규 등록 후 체중 창을 닫은 경우 - 다시 찾아 방문 등록할 수 있게).
+    """
+    if user.is_superuser:
+        return qs
+    mission_id = current_mission_id(user)
+    if mission_id is None:
+        return qs.none()
+    if has_role(user, ['안내팀', '접수팀']):
+        return qs.filter(Q(visits__mission_id=mission_id) | Q(visits__isnull=True)).distinct()
+    return qs.filter(visits__mission_id=mission_id, visits__visit_departments__user=user).distinct()
+
+
+def scope_visits(user, qs):
+    """접수 기록(방문)에서 볼 수 있는 방문 - 접수팀은 이번 미션 전체, 진료·수술팀은 이번 미션의 본인 배정 방문만"""
+    if user.is_superuser:
+        return qs
+    mission_id = current_mission_id(user)
+    if mission_id is None:
+        return qs.none()
+    qs = qs.filter(mission_id=mission_id)
+    if has_role(user, ['접수팀']):
+        return qs
+    return qs.filter(visit_departments__user=user).distinct()
+
+
+def is_mission_doctor(user, mission_id):
+    """그 미션의 진료팀·수술팀 멤버인지 (배정받을 수 있는 사람)"""
+    return MissionMembership.objects.filter(user=user, mission_id=mission_id, role__name__in=DOCTOR_ROLES).exists()
 
 
 class IsAssignedDoctor(BasePermission):

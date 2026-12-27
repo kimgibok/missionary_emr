@@ -20,6 +20,7 @@ from .permissions import (
     IsInfoOrReceptionTeam, IsReceptionOrClinicalTeam, IsInfoOrReceptionOrClinicalTeam, IsClinicalOrPharmacyTeam,
     IsAssignedDoctor, IsPrescriptionOwner, CanCancelAssignment,
     can_add_assignment, owns_visit_department, is_assigned_to_visit,
+    scope_patients, scope_visits, is_mission_doctor,
     DOCTOR_ROLES, IsSurgeryTeam, IsInfoOrReceptionOrSurgeryTeam, IsSurgeryRecordOwner,
 )
 from .serializers import (
@@ -66,24 +67,21 @@ class PatientListCreateView(generics.ListCreateAPIView):
     permission_classes = [IsInfoOrReceptionTeam]
 
     def get_queryset(self):
-        qs = Patient.objects.all()
+        # 항상 이번 미션 범위 (scope=current_mission은 예전 화면과 맞추려고 받기만 한다 - 보안 1차)
+        qs = scope_patients(self.request.user, Patient.objects.all()).order_by('id')
         search = self.request.query_params.get('search')
-        scope = self.request.query_params.get('scope')
-
-        if scope == 'current_mission':
-            mission = get_current_mission(self.request.user)
-            qs = qs.filter(visits__mission=mission).distinct() if mission else qs.none()
-
         if search:
             qs = qs.filter(Q(name_kr__icontains=search) | Q(name_local__icontains=search))
         return qs
 
 
 class PatientDetailView(generics.RetrieveUpdateAPIView):
-    """환자 기본정보 조회/수정 - 안내팀·접수팀·진료팀 공용"""
-    queryset = Patient.objects.all()
+    """환자 기본정보 조회/수정 - 안내팀·접수팀(이번 미션)·진료팀(본인 배정 환자) 공용"""
     serializer_class = PatientSerializer
     permission_classes = [IsInfoOrReceptionOrClinicalTeam]
+
+    def get_queryset(self):
+        return scope_patients(self.request.user, Patient.objects.all())
 
 
 class VisitListCreateView(generics.ListCreateAPIView):
@@ -147,12 +145,16 @@ class VisitListCreateView(generics.ListCreateAPIView):
 
 
 class VisitVitalsUpdateView(generics.RetrieveUpdateAPIView):
-    """접수팀·진료팀 공용 - 접수 기록 조회 + vitals/병력 입력·수정 (조회에 post_op·post_op_surgeon)"""
+    """
+    접수팀·진료팀 공용 - 접수 기록 조회 + vitals/병력 입력·수정 (조회에 post_op·post_op_surgeon)
+    접수팀은 이번 미션 방문, 진료·수술팀은 본인에게 배정된 방문만
+    """
     permission_classes = [IsReceptionOrClinicalTeam]
 
     def get_queryset(self):
         return (
-            Visit.objects.select_related('patient')
+            scope_visits(self.request.user, Visit.objects.all())
+            .select_related('patient')
             .prefetch_related('visit_departments__user__primary_department')
             .annotate(**post_op_annotations())
         )
@@ -239,9 +241,14 @@ class VisitDepartmentListCreateView(generics.ListCreateAPIView):
         return qs.order_by('visit__reg_no')
 
     def perform_create(self, serializer):
-        if not can_add_assignment(self.request.user, serializer.validated_data['visit']):
+        user = self.request.user
+        visit = serializer.validated_data['visit']
+        if not can_add_assignment(user, visit):
             raise PermissionDenied('본인이 진료 중(완료 전)인 환자에게만 다른 의사를 추가 배정할 수 있습니다.')
-        serializer.save(assigned_by=self.request.user)
+        # 그 방문 미션의 진료팀·수술팀만 배정받을 수 있다 (superuser는 테스트용으로 제한 없음)
+        if not user.is_superuser and not is_mission_doctor(serializer.validated_data['user'], visit.mission_id):
+            raise ValidationError({'detail': '이 미션의 진료팀·수술팀 의사만 배정할 수 있습니다.'})
+        serializer.save(assigned_by=user)
 
 
 class VisitDepartmentDetailView(generics.RetrieveUpdateDestroyAPIView):

@@ -15,7 +15,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 백엔드 | Django 5.2 + Django REST Framework (Python 3.11) |
+| 백엔드 | Django 5.2 + Django REST Framework (Python 3.11), 버전은 `requirements.txt`에 고정(영문만 - 한글 주석이 있으면 Windows pip가 못 읽음) |
 | 인증 | DRF Token 기반, **8시간 만료**(`accounts/authentication.py`의 `ExpiringTokenAuthentication`) |
 | DB | SQLite, `db/emr.db` (`.gitignore` 대상) |
 | 프론트 | 순수 HTML / CSS / JavaScript (프레임워크·빌드 도구 없음), Django 템플릿으로 서빙 |
@@ -30,6 +30,7 @@
 conda activate missionary_emr
 python manage.py runserver                # PC에서만 접속
 python manage.py runserver 0.0.0.0:8000   # 같은 Wi-Fi의 폰에서 http://<PC IP>:8000 로 접속
+python manage.py test accounts clinic management   # 권한·잠금 자동 테스트 (보안 관련을 고치면 꼭 돌린다)
 ```
 
 ## 3. 폴더 구조
@@ -169,6 +170,18 @@ superuser는 백엔드 권한을 전부 통과하므로 nav에서 모든 역할 
 객체 단위 확인(역할 클래스와 함께 씀): `IsAssignedDoctor`(본인 배정), `IsPrescriptionOwner`(본인 처방·처방약), `CanCancelAssignment`(배정 취소).
 POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns_visit_department()`, `can_add_assignment()`, `is_assigned_to_visit()`로 확인한다.
 
+**미션 범위 (보안 1차, 2026-12-27)**: 번호(pk)만 알면 다른 미션 데이터가 열리지 않게, 범위 밖이면 **404**(있는지조차 안 알려 줌).
+- 환자(`scope_patients`): 안내·접수팀 = 이번 미션에 온 환자 + 아직 방문이 없는 환자(신규 등록 후 체중 창을 닫은 경우) / 진료·수술팀 = 이번 미션에서 **본인에게 배정된** 환자만. 환자 검색은 `scope` 파라미터와 상관없이 늘 이 범위.
+- 접수 기록(`scope_visits`): 접수팀 = 이번 미션 / 진료·수술팀 = 본인 배정 방문만.
+- `owns_visit_department()`·`is_assigned_to_visit()`·`can_add_assignment()`·`CanCancelAssignment`도 **이번 미션**인지 본다(지난 미션의 내 배정·처방은 못 연다, 다른 미션 배정은 못 지운다).
+- 배정받는 사람은 그 미션의 진료팀·수술팀 멤버만(`is_mission_doctor`, 아니면 400). superuser는 범위 제한 없음.
+- 권한 표와 테스트: `clinic/tests.py`의 `ROLE_MATRIX`(역할 × API) + 미션 A·B(같은 시기)·C(지난 미션) 범위 테스트. API를 추가하면 표에도 넣는다.
+
+**로그인 잠금 (보안 1차)**: 같은 아이디로 `LOGIN_LOCK_FAILS`(5)번 연속 틀리면 `LOGIN_LOCK_MINUTES`(15)분 잠금, 맞는 비밀번호도 막힘, 시간이 지나면 저절로 풀림.
+`accounts/lockout.py`(규칙) + `accounts/backends.py`(`LockoutModelBackend` - 화면 로그인과 Django admin 로그인이 같이 씀) + `LoginLock` 모델(0003).
+없는 아이디도 센다. 3·4번째 실패에 "N번 더 틀리면" 안내, 잠기면 429 + 남은 분. 같은 기기(IP) 1분 20번 제한(`LoginRateThrottle`, DRF 캐시).
+관리자 [설정] 탭 '잠긴 계정'에서 [잠금 풀기](`GET manage/login-locks/`, `POST manage/login-locks/<id>/unlock/`). 테스트: `accounts/tests.py`.
+
 "현재 미션" 판단은 `get_current_mission(user)`다. 오늘 날짜가 start~end 사이인 멤버십 중 **첫 번째**를 쓴다.
 `mission_id`를 요청마다 넘기지 않고 서버가 스코프를 정한다. 관리자 통계·export만 `?mission=`을 받는다.
 
@@ -181,7 +194,8 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 - 외부 CDN, 외부 패키지(프론트), 인터넷이 필요한 기능은 쓰지 않는다(예외: `management/mfds.py` 하나 - 준비할 때만 쓰는 [약 정보 찾기]).
 
 **백엔드**
-- 역할 확인은 `permissions.py`의 클래스로만 한다. 뷰 안에서 `if role == ...`를 직접 쓰지 않는다.
+- 역할 확인은 `permissions.py`의 클래스로만 한다. 뷰 안에서 `if role == ...`를 직접 쓰지 않는다. 역할에 따라 범위가 달라지는 조회는 `permissions.py`의 범위 함수(`scope_patients` 등)를 만든다.
+- 현장 API의 `get_queryset`은 반드시 이번 미션(`get_current_mission`)이나 범위 함수로 거른다. `Model.objects.all()`을 그대로 상세 API에 쓰지 않는다.
 - 같은 URL에서 메서드별로 serializer·권한이 다르면 `get_serializer_class()`, `get_permissions()`를 오버라이드한다.
 - 표준 CRUD가 반복되는 관리자 API는 `ModelViewSet` + `DefaultRouter`를 쓴다. 현장 4팀 API는 `generics.*View`로 명시적으로 쓴다.
 - URL 순서: 고정 경로(`wait-counts/`, `export/`, `pharmacy-queue/`)를 `<int:pk>/`와 라우터 URL보다 **먼저** 둔다.
@@ -245,11 +259,16 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 ## 10. 앞으로 할 일
 
 **다음 세션 시작할 때 (2026-12-27에 멈춘 곳)**
-- 상태: PR #22~#36 머지(수술팀 1~4단계까지). 12-27에 통계 한 장 보고서 + 폰 메뉴 바 한 줄(`feature/stats-report`) - 이 PR이 머지됐는지 먼저 본다. 원격 브랜치는 정리하지 않고 남겨 둔다(사용자 결정).
+- 상태: PR #22~#37 머지(#37 = 통계 한 장 보고서 + 폰 메뉴 바). 12-27에 **보안 1차**(`security/pass-1`) - 이 PR이 머지됐는지 먼저 본다. 원격 브랜치는 정리하지 않고 남겨 둔다(사용자 결정).
+- **진행 방식 (사용자 결정 12-27)**: 이미 만든 기능의 보안 수정(보안 1차 ✅) → **2차 수정**(아래 ①②) → 2차 수정에 대한 보안 점검 → 테스트 배포. 배포와 2차 수정의 순서는 시작할 때 다시 확인한다.
+  ① `feature/admin-accounts`: 스태프(`is_staff` - 관리자 화면 통계·미션 재고·창고 재고·약품만, Django admin 못 들어감) / 최상위(`is_superuser` - 전부 + [계정]·[설정] 탭 + Django admin) 분리,
+     [계정] 탭(계정 추가·수정·비밀번호 바꾸기·사용 중지, 자기 자신·마지막 최상위는 못 내림 + 미션 추가·기간 수정 + 미션별 팀원 역할 배정), 모든 계정 '내 비밀번호 바꾸기'(계정 버튼 창),
+     스태프가 현장 역할도 있으면 로그인 → 현장 화면 + nav에 '관리자'. `doc1`(김의사)·`doc3`(김수술)은 테스트 계정인데 superuser - [계정] 탭이 생기면 사용자가 일반으로 바꾼다(지금은 범위 제한 테스트가 안 걸림).
+  ② 미션 선택을 서버에 반영(지금은 `/select-mission/`에서 골라도 서버는 첫 번째 미션 - '보류 중인 개선'). 관리자(superuser)는 로그인하면 늘 `/manage/`로 간다(선택 창 없음, 미션 칩으로 고름).
 - 실제 DB(`db/emr.db`)는 테스트용. **약 데이터는 운영 전에 새로 넣는다**(사용자 결정 2026-12-27 - 지금 약 데이터 다듬기는 안 함). 식약처 인증키는 `config/local_settings.py`(git 제외, 대화에 적지 않는다).
 - **다음 순서 (2026-12 결정)**: 테스트 배포 먼저 → 피드백 하나씩 고치기. 테스트는 B(원격 테스트 서버, 테스터 5명 이상) → A(노트북+핫스팟 리허설). 피드백은 구글폼.
-  1. **보안 1차** (인터넷에 올리기 전 필수): API 권한 표 + 권한 테스트(`tests.py`가 비어 있음), `PatientDetailView`·`VisitVitalsUpdateView`에 미션 범위 제한 없음(다른 미션 환자 조회·수정 가능),
-     `settings.py`의 `SECRET_KEY`가 git에 있음(배포용은 새 키를 local_settings에만), `DEBUG`·`ALLOWED_HOSTS`, `/admin/` 열림, 로그인 시도 제한 없음, HTTPS, `check --deploy`·`pip-audit`·`innerHTML` 점검, 토큰이 `localStorage`.
+  1. ✅ **보안 1차** (12-27): 미션 범위·본인 배정(위 §6), 로그인 잠금 + [잠금 풀기], `ADMIN_URL`, 배포 설정(`USE_HTTPS`·개발용 키 차단), `requirements.txt`,
+     `pip-audit`(Django 5.2.17→5.2.20, DRF 3.18.0→3.18.2로 올려 알려진 취약점 18개 해결), `innerHTML` 점검(미션 선택 화면 하나 고침). 남은 것: 토큰이 `localStorage`(XSS가 없게 escape 규칙 유지).
   2. **PythonAnywhere 무료로 테스트 배포**(사용자가 가입, 단계별 안내) - 테스트 미션·가짜 데이터·테스터 계정, **실제 환자 정보 넣지 말라고 안내**. 구글폼(이름·화면·종류·무엇을 했고 어떻게 됐나·스크린샷·급한 정도·기기).
   3. 피드백 고치기(하나에 브랜치·PR 하나, 버전 태그 `v0.1-test` 등).
   4. 현장 실행 준비(waitress + whitenoise, `.bat` 실행, 자동 백업) → 리허설 A(노트북·핫스팟·영수증 프린터 `--kiosk-printing`).
@@ -396,7 +415,11 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 - 브라우저 캐시: `{% static_v %}` 덕분에 고친 JS·CSS는 일반 새로고침으로 새로 받는다. 이미 열려 있던 화면은 새로고침 전까지 예전 파일을 쓴다. 그래도 안 먹힌 것처럼 보이면 `Ctrl+Shift+R`.
   (페이지 js끼리 `const` 이름이 겹치면 SyntaxError로 페이지 전체가 멈추니, 옛 파일과 새 파일이 섞인 것처럼 보이면 먼저 새로고침해 본다.) 계정을 바꿔 테스트할 때는 로그아웃 후 재로그인한다(`localStorage`에 이름·권한이 남는다).
 - Windows cmd에서 curl로 한글 파라미터를 보낼 때는 `curl -G <URL> --data-urlencode "search=한글"`을 쓴다. 헤더는 `Authorization: Token <키>`(`Token` 단어와 공백 필수).
-- 개발용 설정이 남아 있다: `ALLOWED_HOSTS = ['*']`, `DEBUG = True`. 현장 배포 전에 `config/local_settings.py`에서 허용 IP를 좁히고 `DEBUG = False`, 새 `SECRET_KEY`를 넣는다.
+- 개발 PC 기본값은 `DEBUG = True`, `ALLOWED_HOSTS = ['*']`, git에 있는 **개발용** `SECRET_KEY`(`DEV_SECRET_KEY`)다. 배포(테스트 서버·현장 노트북)는 `config/local_settings.py`에
+  `DEBUG = False` + 새 `SECRET_KEY` + `ALLOWED_HOSTS`를 넣는다(견본 `local_settings.example.py`). `DEBUG = False`인데 개발용 키면 서버가 시작하지 않는다.
+  인터넷 서버는 `USE_HTTPS = True`(HTTPS 강제·보안 쿠키·HSTS 30일, `ALLOWED_HOSTS='*'`면 시작 안 함)와 짐작하기 어려운 `ADMIN_URL`(주소는 대화·커밋에 적지 않는다). 현장 노트북(http)은 `USE_HTTPS = False`.
+  배포 설정 점검: 가짜 `config.local_settings` 모듈을 끼운 설정으로 `check --deploy` (HSTS 하위 도메인·preload 경고 2개는 일부러 끔).
+- 패키지 취약점: 임시 가상환경에 `pip-audit`를 설치해 `pip-audit -r requirements.txt`. 올릴 때는 같은 버전 줄 안의 패치(5.2.x)로 올리고 테스트를 돌린다.
 - SQLite 한 파일에 여러 기기가 동시에 쓴다. SQLite는 `select_for_update()`를 무시하므로 `settings.py`의 DB 옵션 `transaction_mode: IMMEDIATE`(+ `timeout: 20`)로
   `transaction.atomic()`이 시작할 때 쓰기 잠금을 잡게 했다. 이 옵션이 없으면 동시 방문 등록 10건 중 8건이 `database is locked` 500으로 실패했다.
   번호 발급·재고 차감처럼 겹치기 쉬운 곳은 반드시 `transaction.atomic()` 안에서 읽고 쓴다(`select_for_update()`는 다른 DB로 옮길 때를 위해 그대로 둔다).
