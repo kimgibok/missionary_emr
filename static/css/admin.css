@@ -468,6 +468,27 @@
     }
 }
 
+/* ---------- 계정 탭 - 미션 고르기 줄 · 팀원 넣기 줄 ---------- */
+.member-mission-row,
+.member-add-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.member-mission-row .field-input,
+.member-add-row .field-input {
+    flex: 1;
+    min-width: 160px;
+    margin-bottom: 0;
+}
+
+.admin-row.is-inactive .admin-row-title {
+    color: var(--color-text-muted);
+}
+
 .admin-list {
     display: flex;
     flex-direction: column;

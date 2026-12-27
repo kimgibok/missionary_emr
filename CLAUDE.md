@@ -54,7 +54,8 @@ missionary_emr/
 │   ├─ templatetags/static_version.py   {% static_v %} - 정적 파일 주소에 ?v=수정시각 (캐시 자동 갱신)
 │   ├─ serializers.py / views.py / urls.py / admin.py
 ├─ management/              관리자 전용 API (모델 없음, clinic 모델을 import해서 사용)
-│   ├─ permissions.py       IsSuperUser (is_superuser 기준, DRF IsAdminUser 아님)
+│   ├─ permissions.py       IsStaffOrSuperUser(통계·재고·약품) / IsSuperUser(계정·설정) - DRF IsAdminUser 아님
+│   ├─ accounts.py          [계정] 탭 API - 계정·미션·팀원(MissionMembership) 관리 (최상위만)
 │   ├─ mfds.py              식약처 의약품 제품 허가정보 API 호출·정리 ([약 정보 찾기], 유일한 인터넷 기능)
 │   ├─ serializers.py / views.py / urls.py
 ├─ templates/
@@ -75,8 +76,12 @@ API는 전부 `/api/v1/` 아래: `auth/`, (clinic) 루트, `manage/`.
 
 ## 4. 역할별 주요 기능과 업무 흐름
 
-**로그인 라우팅** (`login.js`): superuser → `/manage/` / 일반 계정은 `current_missions`(오늘 날짜가 start~end 사이인 미션) 개수로 분기 — 0개 `/no-mission/`, 1개 해당 역할 페이지, 2개 이상 `/select-mission/`.
-superuser는 백엔드 권한을 전부 통과하므로 nav에서 모든 역할 페이지로 이동해 테스트할 수 있다. 일반 계정은 nav 메뉴가 숨겨진다.
+**로그인 라우팅** (`login.js`): superuser → `/manage/` / 일반 계정·스태프는 `current_missions`(오늘 날짜가 start~end 사이인 미션) 개수로 분기 — 0개 `/no-mission/`(스태프는 `/manage/`), 1개 해당 역할 페이지, 2개 이상 `/select-mission/`.
+superuser는 백엔드 권한을 전부 통과하므로 nav에서 모든 역할 페이지로 이동해 테스트할 수 있다. 스태프는 nav에 자기 현장 화면(`field_role`) + '관리자'만, 일반 계정은 nav 메뉴가 숨겨진다.
+
+**관리자 권한 두 단계 (2026-12-27 `feature/admin-accounts`)**: 스태프(`is_staff`) = 관리자 화면의 통계·미션 재고·창고 재고·약품(`IsStaffOrSuperUser`) /
+최상위(`is_superuser`) = 전부 + [계정]·[설정] 탭 + Django admin(`accounts/admin.py`에서 admin 입구를 superuser만으로 바꿈, Django 기본은 is_staff면 들어감). [계정] 탭에서 권한 단계를 '현장만/스태프/최상위'로 고른다.
+모든 계정은 계정 창(PC = 위쪽 이름, 폰 = 계정 버튼)에서 [비밀번호 바꾸기] - 바꾸면 토큰이 지워져 다시 로그인한다.
 
 | 역할 | 하는 일 |
 |---|---|
@@ -85,7 +90,7 @@ superuser는 백엔드 권한을 전부 통과하므로 nav에서 모든 역할 
 | 진료팀 `/clinical/` | 진료 대기(오늘, 등록번호순) / 오늘 진료 완료(완료 시각 최신순) / 진료 상세(환자·vitals·병력 수정, 다른 의사 배정 현황) / 다른 의사 처방 보기(진료 완료분, 중복 처방 확인용) / 처방 작성(진료과 확정, 약 검색·장바구니)·수정·삭제 / 전과(다른 의사 추가 배정, 내가 한 배정은 진료 전이면 취소) / 진료 완료(처방 1건 이상 필요) · 완료 취소(약국 수령 전까지) |
 | 수술팀 `/surgery/` | 진료팀 화면과 같음(처방·완료·전과) + 수술 기록(수술: 진단명·수술명·집도의·비고 / 드레싱: 원래 수술 + 비고, 완료 후 수정은 사유+이력) / 드레싱 환자(전날까지 수술)가 대기 맨 위 |
 | 약국팀 `/pharmacy/` | 환자 단위 처방 대기 / 처방약마다 배치(MissionStock) 선택해 조제·재고 차감 / 재고 조회 / 일별 약품 사용 통계 / 처방약 수량 수정 |
-| 관리자 `/manage/` | 미션 탭별 통계(소아/성인 × 성별 × 진료과) / 약품·카테고리·창고배치·미션재고 CRUD / 미션 재고 정산 / 엑셀 export. 미션 생성은 Django admin에서 한다 |
+| 관리자 `/manage/` | 미션 탭별 통계(소아/성인 × 성별 × 진료과) / 약품·카테고리·창고배치·미션재고 CRUD / 미션 재고 정산 / 엑셀 export / [계정](최상위만): 계정 추가·수정·비밀번호·사용 중지, 미션 추가·기간 수정·삭제, 미션별 팀원 역할 |
 
 **공통 UX 규칙**
 - 다른 팀이 입력한 값을 고칠 때는 확인 팝업(모달)을 띄운다.
@@ -150,12 +155,12 @@ superuser는 백엔드 권한을 전부 통과하므로 nav에서 모든 역할 
 
 ## 6. API 요약
 
-모든 요청 헤더: `Authorization: Token <키>`. 로그인 응답: `token`, `name`, `is_superuser`, `current_missions`, `expires_in`(토큰 유효 초, 화면이 `token_expires_at`으로 저장해 만료 전 알림에 쓴다).
+모든 요청 헤더: `Authorization: Token <키>`. 로그인 응답: `token`, `name`, `is_superuser`, `is_staff`, `current_missions`, `expires_in`(토큰 유효 초, 화면이 `token_expires_at`으로 저장해 만료 전 알림에 쓴다).
 로그인할 때마다 이전 토큰은 삭제되고 새로 발급된다.
 
 | 구분 | 엔드포인트 |
 |---|---|
-| 인증 | `POST auth/login/`, `POST auth/logout/` |
+| 인증 | `POST auth/login/`, `POST auth/logout/`, `POST auth/password/` `{old_password, new_password}`(내 비밀번호 바꾸기, 토큰 삭제, 1분 20번 제한) |
 | 환자 | `GET/POST patients/` (`?search=&scope=current_mission`), `GET/PATCH patients/<pk>/` |
 | 방문 | `GET/POST visits/` (`?status=waiting_vitals\|intake_done`), `GET/PATCH visits/<pk>/` |
 | 배정 | `GET/POST visit-departments/` (`?is_done=false\|true`), `GET visit-departments/wait-counts/`(안내·접수·진료팀), `GET/PATCH/DELETE visit-departments/<pk>/` (PATCH `{is_done: true\|false}` = 진료 완료/완료 취소) |
@@ -163,7 +168,7 @@ superuser는 백엔드 권한을 전부 통과하므로 nav에서 모든 역할 
 | 처방약 수정 | `PATCH prescription-drugs/<pk>/` = 약국팀용(수량만 믿고 재계산 안 함), `PATCH/DELETE prescription-drugs/<pk>/clinical/` = 진료팀용(재계산됨) |
 | 조회용 | `GET departments/`, `drug-categories1/`, `drug-categories2/`, `drugs/` (진료팀 약 검색 - 정산 전·잔량 있는 이번 미션 재고가 있는 약만, 약 하나에 한 줄·잔량은 배치 합계, `?search=&cat1=&cat2=`), `drugs/categories/` (그 약들에 있는 분류 → 세부 분류 트리, 처방 화면 선택지) |
 | 약국 | `GET mission-stocks/`, `GET prescription-drugs/stats/?period=day&date= \| ?period=mission`(수령된 약만: summary·drugs + 미션 기준 runway), `GET visits/pharmacy-queue/`(오늘, 등록번호순), `GET visits/pharmacy-done/`(오늘 수령, 최신순), `GET visits/<id>/dispense-options/`, `POST visits/<id>/dispense/` `{items:[{prescription_drug, mission_stock}]}`, `POST visits/<id>/undispense/`, `POST visits/print-claim/` `{ids}` → `{claimed}` (조제 대기·조제 화면 응답에 `slip_printed_at`, `stock_issues`) |
-| 관리자 `manage/` | `GET missions/`(`is_active`), `GET report/?mission=&date=`(통계 탭 한 장 보고서 - 진료 완료 기준 개요·참여 인원·연인원/실인원·하루 평균·날짜별·연령(소아 0–19/성인 20–64/노년 65+)×성별·진료과별·의사별·수술, `date`면 그날 기준), `GET visits/stats/?mission=`(진료과별 환자 수·전체 방문·실제 환자, 진료 완료 기준 + `daily` 날짜별 등록·진료 완료·약 수령·소아·성인·성별·그날 진료과별(`by_department`) + `doctors` 진료팀 멤버별 환자·처방 수·진료과별 + `doctors_others` 진료팀이 아닌 계정의 처방 건수), `GET drug-stats/?mission=`(분류별·진료과별 사용량, 다음 미션 준비표, 수령 기준), `GET mission-stocks/export/?mission=`(환자 통계·날짜별·날짜별 진료과·의사별·의사×진료과·약 분류별·진료과별·다음 미션 준비표 + `재고-분류` 시트), `GET stock-adjustments/?drugbatch=\|mission_stock=`, `GET drugs/category-tree/`(약품이 있는 분류 → 세부 분류, 개수), `GET drug-info/`(`{enabled}` 인증키 있는지) · `GET drug-info/search/?q=`(식약처 품목 찾기, 최대 20) · `GET drug-info/match/?drug=`(우리 약에 맞는 후보, `status` exact·likely·multiple·none) · `GET drug-info/<item_seq>/`(성분·용법·주성분 코드 + 참고 정보) - 인터넷이 없으면 503 + 안내, `GET drugs/export/`(약품+창고 배치 표준 양식 엑셀), `POST drugs/import/`(multipart `file`, `commit=1`이면 넣기 / 없으면 미리보기, `mfds=1`이면 식약처에서 빈 성분·용법 채우기 → `{committed, format, summary, lines, errors}`, commit인데 오류면 400), `GET/PATCH site-config/` `{time_zone}`(서버 기준 `server_today`·`server_time`·`server_wall`·`utc_offset`, 시각 글자는 서버가 현장 시간대로 만든다), 그리고 라우터 CRUD: `drug-categories1`, `drug-categories2`, `drugs`(`?search=&cat1=&cat2=`), `drug-batches`(`?drug=&search=`, `POST <id>/adjust/`), `mission-stocks`(`?mission=&search=`, `POST <id>/adjust/`, `POST <id>/settle/`, `POST settle-bulk/` `{items:[{id, donated_qty}]}` 하나라도 틀리면 전부 취소). 사용 중인 항목 삭제는 400 |
+| 관리자 `manage/` | (최상위만, `management/accounts.py`) `GET/POST accounts/`(`level` none·staff·superuser, 아이디는 수정 불가, 삭제 없음 - 사용 중지), `PATCH accounts/<id>/`(자기 자신·마지막 최상위는 못 내림, 사용 중지 = 토큰 삭제), `POST accounts/<id>/set-password/`(토큰 삭제 + 잠금 풀기), `GET accounts/options/`(역할·진료과), `POST missions/`·`PATCH/DELETE missions/<id>/`(방문 날짜는 기간 안에 둬야 함, 방문·재고 배분이 있으면 삭제 불가), `GET/POST memberships/?mission=`·`PATCH/DELETE memberships/<id>/`(그 미션 진료 배정·집도 기록이 있으면 역할 변경·빼기 불가, 사용 중지 계정은 못 넣음) / (스태프 이상) `GET missions/`(`is_active`), `GET report/?mission=&date=`(통계 탭 한 장 보고서 - 진료 완료 기준 개요·참여 인원·연인원/실인원·하루 평균·날짜별·연령(소아 0–19/성인 20–64/노년 65+)×성별·진료과별·의사별·수술, `date`면 그날 기준), `GET visits/stats/?mission=`(진료과별 환자 수·전체 방문·실제 환자, 진료 완료 기준 + `daily` 날짜별 등록·진료 완료·약 수령·소아·성인·성별·그날 진료과별(`by_department`) + `doctors` 진료팀 멤버별 환자·처방 수·진료과별 + `doctors_others` 진료팀이 아닌 계정의 처방 건수), `GET drug-stats/?mission=`(분류별·진료과별 사용량, 다음 미션 준비표, 수령 기준), `GET mission-stocks/export/?mission=`(환자 통계·날짜별·날짜별 진료과·의사별·의사×진료과·약 분류별·진료과별·다음 미션 준비표 + `재고-분류` 시트), `GET stock-adjustments/?drugbatch=\|mission_stock=`, `GET drugs/category-tree/`(약품이 있는 분류 → 세부 분류, 개수), `GET drug-info/`(`{enabled}` 인증키 있는지) · `GET drug-info/search/?q=`(식약처 품목 찾기, 최대 20) · `GET drug-info/match/?drug=`(우리 약에 맞는 후보, `status` exact·likely·multiple·none) · `GET drug-info/<item_seq>/`(성분·용법·주성분 코드 + 참고 정보) - 인터넷이 없으면 503 + 안내, `GET drugs/export/`(약품+창고 배치 표준 양식 엑셀), `POST drugs/import/`(multipart `file`, `commit=1`이면 넣기 / 없으면 미리보기, `mfds=1`이면 식약처에서 빈 성분·용법 채우기 → `{committed, format, summary, lines, errors}`, commit인데 오류면 400), `GET/PATCH site-config/` `{time_zone}`(서버 기준 `server_today`·`server_time`·`server_wall`·`utc_offset`, 시각 글자는 서버가 현장 시간대로 만든다), 그리고 라우터 CRUD: `drug-categories1`, `drug-categories2`, `drugs`(`?search=&cat1=&cat2=`), `drug-batches`(`?drug=&search=`, `POST <id>/adjust/`), `mission-stocks`(`?mission=&search=`, `POST <id>/adjust/`, `POST <id>/settle/`, `POST settle-bulk/` `{items:[{id, donated_qty}]}` 하나라도 틀리면 전부 취소). 사용 중인 항목 삭제는 400 |
 
 권한 클래스(`clinic/permissions.py`): `IsInfoTeam`, `IsReceptionTeam`, `IsClinicalTeam`, `IsPharmacyTeam`와 조합용(`IsInfoOrReceptionTeam` 등).
 모두 `role_permission(*역할이름)` 팩토리로 만들며, **superuser는 항상 통과**한다. 역할 이름 문자열('안내팀', '접수팀', '진료팀', '약국팀')은 DB의 `Role.name`과 정확히 같아야 한다.
@@ -261,10 +266,10 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
 **다음 세션 시작할 때 (2026-12-27에 멈춘 곳)**
 - 상태: PR #22~#37 머지(#37 = 통계 한 장 보고서 + 폰 메뉴 바). 12-27에 **보안 1차**(`security/pass-1`) - 이 PR이 머지됐는지 먼저 본다. 원격 브랜치는 정리하지 않고 남겨 둔다(사용자 결정).
 - **진행 방식 (사용자 결정 12-27)**: 이미 만든 기능의 보안 수정(보안 1차 ✅) → **2차 수정**(아래 ①②) → 2차 수정에 대한 보안 점검 → 테스트 배포. 배포와 2차 수정의 순서는 시작할 때 다시 확인한다.
-  ① `feature/admin-accounts`: 스태프(`is_staff` - 관리자 화면 통계·미션 재고·창고 재고·약품만, Django admin 못 들어감) / 최상위(`is_superuser` - 전부 + [계정]·[설정] 탭 + Django admin) 분리,
+  ① ✅ `feature/admin-accounts` (12-27): 스태프(`is_staff` - 관리자 화면 통계·미션 재고·창고 재고·약품만, Django admin 못 들어감) / 최상위(`is_superuser` - 전부 + [계정]·[설정] 탭 + Django admin) 분리,
      [계정] 탭(계정 추가·수정·비밀번호 바꾸기·사용 중지, 자기 자신·마지막 최상위는 못 내림 + 미션 추가·기간 수정 + 미션별 팀원 역할 배정), 모든 계정 '내 비밀번호 바꾸기'(계정 버튼 창),
-     스태프가 현장 역할도 있으면 로그인 → 현장 화면 + nav에 '관리자'. 테스트 계정 권한 정리는 [계정] 탭이 생긴 뒤 사용자가 한다.
-  ② 미션 선택을 서버에 반영(지금은 `/select-mission/`에서 골라도 서버는 첫 번째 미션 - '보류 중인 개선'). 관리자(superuser)는 로그인하면 늘 `/manage/`로 간다(선택 창 없음, 미션 칩으로 고름).
+     스태프가 현장 역할도 있으면 로그인 → 현장 화면 + nav에 '관리자'. 테스트 계정 권한 정리는 사용자가 [계정] 탭에서 한다. 테스트 `management/tests.py`. `LANGUAGE_CODE = 'ko-kr'`(비밀번호 규칙 안내·Django admin 한국어).
+  ② **다음**: 미션 선택을 서버에 반영(지금은 `/select-mission/`에서 골라도 서버는 첫 번째 미션 - '보류 중인 개선'). 관리자(superuser)는 로그인하면 늘 `/manage/`로 간다(선택 창 없음, 미션 칩으로 고름).
 - 실제 DB(`db/emr.db`)는 테스트용. **약 데이터는 운영 전에 새로 넣는다**(사용자 결정 2026-12-27 - 지금 약 데이터 다듬기는 안 함). 식약처 인증키는 `config/local_settings.py`(git 제외, 대화에 적지 않는다).
 - **다음 순서 (2026-12 결정)**: 테스트 배포 먼저 → 피드백 하나씩 고치기. 테스트는 B(원격 테스트 서버, 테스터 5명 이상) → A(노트북+핫스팟 리허설). 피드백은 구글폼.
   1. ✅ **보안 1차** (12-27): 미션 범위·본인 배정(위 §6), 로그인 잠금 + [잠금 풀기], `ADMIN_URL`, 배포 설정(`USE_HTTPS`·개발용 키 차단), `requirements.txt`,
@@ -372,7 +377,7 @@ POST처럼 대상 객체가 없는 요청은 뷰의 `perform_create`에서 `owns
   - 5-1단계 창고 재고 탭 완료: 입고 추가·수정·삭제(약품 분류별 선택), 출처·잔량 필터, 잔량 보정(`openAdjustModal`)·보정 이력(`openHistoryModal`) - 두 모달은 미션 재고와 공용
   - 5-2단계 미션 재고 탭 완료: 배분 추가(창고에 남은·이 미션에 없는 배치), 배분량 수정, 현장 잔량 보정·이력, 정산(한 줄 / 한꺼번에 - 기부량만 입력, 진행 중 미션이면 경고), 정산·상태·분류 필터
   - 6단계 설정 탭 완료: 현장 시간대 선택(한국·캄보디아·마다가스카르·태국·몽골 + 기타 직접 입력), 서버 기준 오늘·지금 시각·UTC 차이, 이 기기 시계와 비교(2분 넘게 다르면 경고), 변경은 확인 모달(진행 중 미션이면 경고)
-  - 미션 생성과 계정 역할 배정(`MissionMembership`)은 Django admin에 둔다.
+  - 미션 생성과 계정 역할 배정(`MissionMembership`)은 [계정] 탭에서 한다(2026-12-27, 예전엔 Django admin).
   - 창고·미션 재고 탭은 분류 칩 + 표: 칩(전체·분류별 개수, ' - ' 앞부분으로 묶음 - '약속처방 - OS' → 약속처방, 고른 칩 기억) → 세부 분류 머리줄로 나눈 표(`stockTableHtml`), 버튼은 줄 끝. 유통기한 2099-12-31은 '미확인' 표시(`expiryCellHtml`, 약국 화면은 `expiryText`).
     창고 재고 표의 유통기한 칸은 눌러서 바로 고친다(`openExpiryEditor` - Enter = 저장하고 다음 줄, 다른 곳 누르기 = 저장, Esc = 취소).
     칩 줄 오른쪽 [성분 보기]를 켜면 약품명 아래에 성분이 보인다(두 탭 공용 설정, localStorage `admin_show_ingredient`).

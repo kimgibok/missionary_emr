@@ -28,6 +28,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('click', () => {
             const mission = missions[btn.dataset.index];
             localStorage.setItem('current_mission_id', mission.mission_id);
+            localStorage.setItem('field_role', mission.role);
             localStorage.removeItem('missions_to_select');
             window.location.href = ROLE_PAGE_MAP[mission.role] || '/no-mission/';
         });

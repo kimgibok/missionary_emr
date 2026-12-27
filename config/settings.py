@@ -135,7 +135,7 @@ ADMIN_URL = 'admin/'
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = 'ko-kr'      # Django 기본 안내(비밀번호 규칙·필수 칸 등)도 한국어로
 
 # 기본값은 개발 장소(한국). 현장 시간대는 관리자 화면(설정 탭)에서 고르고, 그 값이 우선한다.
 # 관리자 화면에서 아직 안 골랐을 때만 이 값(또는 config/local_settings.py의 값)을 쓴다.

@@ -22,7 +22,8 @@
             <button type="button" class="tab-button" role="tab" data-tab="mission-stock">미션 재고</button>
             <button type="button" class="tab-button" role="tab" data-tab="warehouse">창고 재고</button>
             <button type="button" class="tab-button" role="tab" data-tab="drugs">약품</button>
-            <button type="button" class="tab-button" role="tab" data-tab="settings">설정</button>
+            <button type="button" class="tab-button" role="tab" data-tab="accounts" data-superuser hidden>계정</button>
+            <button type="button" class="tab-button" role="tab" data-tab="settings" data-superuser hidden>설정</button>
         </div>
 
         <!-- 미션 선택 - 미션별 탭(통계·미션 재고)에서만 보인다 -->
@@ -246,6 +247,38 @@
         </div>
 
         <!-- ===== 설정 ===== -->
+        <!-- ===== 계정 (최상위만) - 계정 · 미션 · 팀원. Django admin 없이 여기서 ===== -->
+        <div class="tab-panel" id="tab-accounts" role="tabpanel" hidden>
+            <section class="card">
+                <div class="card-head">
+                    <h2 class="card-title">계정 <span class="card-note" id="account-count"></span></h2>
+                    <button class="btn-primary btn-inline" type="button" id="account-add-btn">+ 계정 추가</button>
+                </div>
+                <p class="modal-note">현장만 = 미션 팀원 역할의 화면만 · 스태프 = 관리자 화면의 통계·재고·약품까지 · 최상위 = 전부(계정·설정·Django admin)</p>
+                <input class="field-input" type="search" id="account-search" placeholder="이름·아이디로 찾기" autocomplete="off">
+                <div class="admin-list" id="account-list"></div>
+            </section>
+
+            <section class="card">
+                <div class="card-head">
+                    <h2 class="card-title">미션 · 팀원</h2>
+                    <button class="btn-primary btn-inline" type="button" id="mission-add-btn">+ 미션 추가</button>
+                </div>
+                <div class="member-mission-row">
+                    <select class="field-input" id="member-mission" aria-label="미션"></select>
+                    <button class="btn-secondary btn-small" type="button" id="mission-edit-btn">장소·기간 수정</button>
+                    <button class="row-delete" type="button" id="mission-delete-btn">미션 삭제</button>
+                </div>
+                <p class="modal-note">한 미션에서 한 사람은 역할 하나입니다. 그 미션에서 진료(배정) 기록이 생긴 팀원은 역할을 바꾸거나 뺄 수 없어요.</p>
+                <div class="member-add-row">
+                    <select class="field-input" id="member-user" aria-label="넣을 계정"></select>
+                    <select class="field-input" id="member-role" aria-label="역할"></select>
+                    <button class="btn-primary btn-inline" type="button" id="member-add-btn">팀원 넣기</button>
+                </div>
+                <div class="admin-list" id="member-list"></div>
+            </section>
+        </div>
+
         <div class="tab-panel" id="tab-settings" role="tabpanel" hidden>
             <section class="card">
                 <div class="card-head">

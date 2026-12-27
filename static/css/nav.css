@@ -53,6 +53,13 @@
 .nav-user {
     font-size: 13px;
     color: var(--color-text-muted);
+    padding: 6px 8px;
+    border-radius: 8px;
+}
+
+.nav-user:hover {
+    background: var(--color-bg);
+    color: var(--color-text);
 }
 
 .nav-logout {
@@ -112,7 +119,7 @@
     overflow-wrap: anywhere;
 }
 
-.nav-account-logout {
+.nav-account-item {
     width: 100%;
     min-height: 44px;
     padding: 0 10px;
@@ -120,11 +127,15 @@
     text-align: left;
     font-size: 14px;
     font-weight: 500;
-    color: var(--color-danger);
+    color: var(--color-text);
 }
 
-.nav-account-logout:hover {
+.nav-account-item:hover {
     background: var(--color-bg);
+}
+
+.nav-account-logout {
+    color: var(--color-danger);
 }
 
 /* ---------- 폰: 한 줄 - [EMR] [팀 메뉴 가로로 넘기기] [계정 버튼] ---------- */
